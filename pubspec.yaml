@@ -1,7 +1,7 @@
-name: dl4all_attendance
-description: "DL4ALL Jalingo Attendance App - Now with FSTC Jalingo School App - Attendance, Results, Report Sheet, WhatsApp to Parent"
+name: fstc_jalingo
+description: "FSTC Jalingo School App - Attendance, Results, Report Sheet, WhatsApp to Parent"
 publish_to: 'none'
-version: 1.0.0+10
+version: 1.0.0+11
 
 environment:
   sdk: ">=3.5.0 <4.0.0"
@@ -35,10 +35,10 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/icon/dl4all_logo.jpeg
+    - assets/icon/fstc_logo.jpeg
 
 flutter_launcher_icons:
   android: true
   ios: true
-  image_path: "assets/icon/dl4all_logo.jpeg"
-  image_path_android: "assets/icon/dl4all_logo.jpeg"
+  image_path: "assets/icon/fstc_logo.jpeg"
+  image_path_android: "assets/icon/fstc_logo.jpeg"
