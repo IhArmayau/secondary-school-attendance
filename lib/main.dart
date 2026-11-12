@@ -1,96 +1,724 @@
 import 'dart:io';
-import 'dart:ui' as ui;
-import 'dart:typed_data';
-import 'dart:async';
-import 'dart:math';
+import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter/rendering.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:gal/gal.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:excel/excel.dart' hide Border;
+import 'package:excel/excel.dart' hide Border, TextSpan;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
-  runApp(const DL4AllApp());
+  await loadSchoolDataOffline();
+  await loadAttendanceOffline();
+  await loadTeachersOffline();
+  runApp(const SchoolApp());
 }
 
-const String developerPhone = '08065395103';
 const String appLogo = 'assets/icon/dl4all_logo.jpeg';
+enum IdCardStyle { vertical, horizontal }
+IdCardStyle schoolIdCardStyle = IdCardStyle.vertical;
+List<String> schoolClasses = [
+  'SS1A',
+  'SS1B',
+  'SS1C',
+  'SS2A',
+  'SS2B',
+  'SS3A',
+];
+List<String> schoolSubjects = [
+  'English',
+  'Mathematics',
+  'Biology',
+  'Chemistry',
+  'Physics',
+  'Economics',
+  'CRS',
+  'Geography',
+];
+String currentTerm = '1st Term';
+String currentSession = '2025/2026';
 
-class AttendanceRecord {
-  final String name;
-  final String code;
-  final String batch;
-  final String time;
-  final String date;
-  final String meetingCode;
-
-  AttendanceRecord({
+class Teacher {
+  String name;
+  String username;
+  String password;
+  List<String> assignedClasses;
+  List<String> assignedSubjects;
+  Teacher({
     required this.name,
-    required this.code,
-    required this.batch,
-    required this.time,
-    required this.date,
-    required this.meetingCode,
+    required this.username,
+    required this.password,
+    required this.assignedClasses,
+    required this.assignedSubjects,
   });
+}
 
-  Map<String, dynamic> toMap() {
-    return {
-      'name': name,
-      'code': code,
-      'batch': batch,
-      'time': time,
-      'date': date,
-      'meetingCode': meetingCode,
-      'timestamp': FieldValue.serverTimestamp(),
-    };
+List<Teacher> schoolTeachers = [
+  Teacher(
+    name: 'Mr. Musa Ibrahim',
+    username: 'MUSA',
+    password: '1234',
+    assignedClasses: ['SS1A', 'SS1B'],
+    assignedSubjects: ['Mathematics'],
+  ),
+  Teacher(
+    name: 'Mrs. Amina Yusuf',
+    username: 'AMINA',
+    password: '1234',
+    assignedClasses: ['SS1A', 'SS2A'],
+    assignedSubjects: ['English'],
+  ),
+  Teacher(
+    name: 'Mr. John Okafor',
+    username: 'JOHN',
+    password: '1234',
+    assignedClasses: ['SS1A', 'SS1B', 'SS2A'],
+    assignedSubjects: ['Biology', 'Chemistry'],
+  ),
+];
+
+Teacher? currentTeacher;
+bool isAdminLoggedIn = false;
+
+Future<void> saveTeachersOffline() async {
+  final p = await SharedPreferences.getInstance();
+  await p.setStringList(
+    'schoolTeachers',
+    schoolTeachers.map((t) {
+      return jsonEncode({
+        'name': t.name,
+        'user': t.username,
+        'pass': t.password,
+        'classes': t.assignedClasses,
+        'subjects': t.assignedSubjects,
+      });
+    }).toList(),
+  );
+}
+
+Future<void> loadTeachersOffline() async {
+  final p = await SharedPreferences.getInstance();
+  final list = p.getStringList('schoolTeachers');
+  if (list != null && list.isNotEmpty) {
+    schoolTeachers = list.map((e) {
+      final m = jsonDecode(e);
+      return Teacher(
+        name: m['name'],
+        username: m['user'],
+        password: m['pass'],
+        assignedClasses: List<String>.from(m['classes']),
+        assignedSubjects: List<String>.from(m['subjects']),
+      );
+    }).toList();
   }
+  try {
+    final snap = await FirebaseFirestore.instance
+        .collection('school_teachers')
+        .get();
+    if (snap.docs.isNotEmpty) {
+      schoolTeachers = snap.docs.map((d) {
+        final m = d.data();
+        return Teacher(
+          name: m['name'],
+          username: m['username'],
+          password: m['password'],
+          assignedClasses: List<String>.from(m['classes'] ?? []),
+          assignedSubjects: List<String>.from(m['subjects'] ?? []),
+        );
+      }).toList();
+      await saveTeachersOffline();
+    }
+  } catch (e) {}
+}
 
-  factory AttendanceRecord.fromMap(Map<String, dynamic> map) {
-    return AttendanceRecord(
-      name: map['name'] ?? '',
-      code: map['code'] ?? '',
-      batch: map['batch'] ?? '',
-      time: map['time'] ?? '',
-      date: map['date'] ?? '',
-      meetingCode: map['meetingCode'] ?? '',
+class Student {
+  String name;
+  String admissionNo;
+  String studentClass;
+  String gender;
+  String parentPhone;
+  String teacherNote;
+  String teacherRemark;
+  Student({
+    required this.name,
+    required this.admissionNo,
+    required this.studentClass,
+    this.gender = 'Male',
+    this.parentPhone = '',
+    this.teacherNote = '',
+    this.teacherRemark = '',
+  });
+}
+
+List<Student> schoolStudents = [
+  Student(
+    name: 'Amina Bello',
+    admissionNo: 'FSTC/JAL/025',
+    studentClass: 'SS1A',
+    gender: 'Female',
+    parentPhone: '08030000000',
+  ),
+  Student(
+    name: 'Musa Ibrahim',
+    admissionNo: 'FSTC/JAL/026',
+    studentClass: 'SS1A',
+    gender: 'Male',
+    parentPhone: '08031111111',
+  ),
+  Student(
+    name: 'John Doe',
+    admissionNo: 'FSTC/JAL/030',
+    studentClass: 'SS1B',
+    gender: 'Male',
+    parentPhone: '08032222222',
+  ),
+];
+
+Map<String, Map<String, List<int>>> resultScores = {};
+Map<String, List<String>> attendanceMap = {};
+List<Map<String, dynamic>> pendingSyncAttendance = [];
+
+String todayKey() {
+  final n = DateTime.now();
+  final m = n.month.toString().padLeft(2, '0');
+  final d = n.day.toString().padLeft(2, '0');
+  return "${n.year}-$m-$d";
+}
+
+String todayDisplay() {
+  final n = DateTime.now();
+  final m = n.month.toString().padLeft(2, '0');
+  final d = n.day.toString().padLeft(2, '0');
+  return "$d/$m/${n.year}";
+}
+
+String gradeFor(int t) {
+  if (t >= 70) return 'A';
+  if (t >= 60) return 'B';
+  if (t >= 50) return 'C';
+  if (t >= 40) return 'D';
+  return 'F';
+}
+
+String remarkFor(int t) {
+  if (t >= 70) return 'Excellent';
+  if (t >= 60) return 'Very Good';
+  if (t >= 50) return 'Good';
+  if (t >= 40) return 'Fair';
+  return 'Poor';
+}
+
+String teacherForSubject(String subj) {
+  try {
+    final t = schoolTeachers.firstWhere(
+      (e) => e.assignedSubjects.contains(subj),
+    );
+    return t.name;
+  } catch (e) {
+    return "No Teacher Assigned";
+  }
+}
+
+String positionSuffix(int pos) {
+  if (pos == 1) return "1st";
+  if (pos == 2) return "2nd";
+  if (pos == 3) return "3rd";
+  return "${pos}th";
+}
+
+int totalForStudent(String adm) {
+  final m = resultScores[adm] ?? {};
+  int t = 0;
+  m.forEach((k, v) {
+    t += v[0] + v[1];
+  });
+  return t;
+}
+
+double avgForStudent(String adm) {
+  final m = resultScores[adm] ?? {};
+  if (m.isEmpty) return 0;
+  return totalForStudent(adm) / m.length;
+}
+
+int positionForStudent(Student s) {
+  final classmates = schoolStudents
+      .where((e) => e.studentClass == s.studentClass)
+      .toList();
+  List<Map<String, dynamic>> ranked = [];
+  for (var c in classmates) {
+    ranked.add({
+      'student': c,
+      'total': totalForStudent(c.admissionNo),
+    });
+  }
+  ranked.sort(
+    (a, b) => (b['total'] as int).compareTo(a['total'] as int),
+  );
+  return ranked.indexWhere(
+        (e) => (e['student'] as Student).admissionNo == s.admissionNo,
+      ) +
+      1;
+}
+
+int totalInClass(String cls) {
+  return schoolStudents.where((s) => s.studentClass == cls).length;
+}
+
+String formatPhoneForWhatsApp(String raw) {
+  String p = raw.replaceAll(RegExp(r'[^0-9]'), '');
+  if (p.startsWith('0')) {
+    p = '234' + p.substring(1);
+  }
+  if (p.startsWith('+234')) {
+    p = p.substring(1);
+  }
+  return p;
+}
+
+String whatsappMessageForStudent(Student s) {
+  final total = totalForStudent(s.admissionNo);
+  final avg = avgForStudent(s.admissionNo).toStringAsFixed(1);
+  final pos = positionSuffix(positionForStudent(s));
+  final count = totalInClass(s.studentClass);
+  final remark = s.teacherRemark.isEmpty ? 'Good' : s.teacherRemark;
+  return "Hello, this is FSTC Jalingo.\n\n"
+      "Report Sheet for ${s.name} (${s.studentClass})\n"
+      "$currentTerm - $currentSession\n\n"
+      "Total: $total | Average: $avg | Position: $pos out of $count\n\n"
+      "Teacher Remark: $remark\n\n"
+      "Please sign and return. Thank you.\nFSTC Jalingo";
+}
+
+Future<File> makeReportPdfFile(Student s) async {
+  final pdf = pw.Document();
+  pdf.addPage(buildReportSheetPage(s));
+  final bytes = await pdf.save();
+  final dir = await getTemporaryDirectory();
+  final safeName = s.name.replaceAll(' ', '_');
+  final f = File('${dir.path}/Report_${safeName}_${s.studentClass}.pdf');
+  await f.writeAsBytes(bytes);
+  return f;
+}
+
+Future<void> shareReportToParentWhatsApp(Student s) async {
+  if (s.parentPhone.isEmpty) {
+    throw Exception("No parent phone");
+  }
+  final file = await makeReportPdfFile(s);
+  final message = whatsappMessageForStudent(s);
+  await Share.shareXFiles(
+    [XFile(file.path)],
+    text: message,
+    subject: "Report Sheet - ${s.name}",
+  );
+}
+
+Future<void> openParentWhatsAppChat(Student s) async {
+  if (s.parentPhone.isEmpty) return;
+  final waPhone = formatPhoneForWhatsApp(s.parentPhone);
+  final message = whatsappMessageForStudent(s);
+  final waUrl = Uri.parse(
+    "https://wa.me/$waPhone?text=${Uri.encodeComponent(message)}",
+  );
+  if (await canLaunchUrl(waUrl)) {
+    await launchUrl(waUrl, mode: LaunchMode.externalApplication);
+  }
+}
+
+Future<void> shareAllReportsToParents(
+  String cls,
+  BuildContext context,
+) async {
+  final students = schoolStudents
+      .where((s) => s.studentClass == cls)
+      .toList();
+  for (var s in students) {
+    if (s.parentPhone.isEmpty) continue;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text("Now sending: ${s.name}"),
+      ),
+    );
+    await shareReportToParentWhatsApp(s);
+    await Future.delayed(const Duration(seconds: 1));
+  }
+}
+
+Widget scoreText(List<int>? existing) {
+  if (existing == null) {
+    return const Text(
+      "NO SCORE YET",
+      style: TextStyle(
+        fontWeight: FontWeight.bold,
+        color: Colors.red,
+        fontSize: 12,
+      ),
     );
   }
+  final total = existing[0] + existing[1];
+  final grade = gradeFor(total);
+  final label = "$total - $grade";
+  return Text(
+    label,
+    style: const TextStyle(fontWeight: FontWeight.bold),
+  );
 }
 
-class DL4AllApp extends StatelessWidget {
-  const DL4AllApp({super.key});
+pw.Page buildReportSheetPage(Student s) {
+  final scores = resultScores[s.admissionNo] ?? {};
+  final total = totalForStudent(s.admissionNo);
+  final avg = avgForStudent(s.admissionNo);
+  final pos = positionForStudent(s);
+  final totalStudents = totalInClass(s.studentClass);
+  return pw.Page(
+    pageFormat: PdfPageFormat.a4,
+    margin: const pw.EdgeInsets.all(20),
+    build: (context) {
+      return pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Center(
+            child: pw.Text(
+              "FEDERAL SCIENCE AND TECHNICAL SCHOOL, JALINGO",
+              style: pw.TextStyle(
+                fontSize: 16,
+                fontWeight: pw.FontWeight.bold,
+                color: PdfColors.green900,
+              ),
+            ),
+          ),
+          pw.Center(
+            child: pw.Text(
+              "Hammaruwa Way, Jalingo - Taraba State",
+              style: const pw.TextStyle(
+                fontSize: 10,
+                color: PdfColors.grey700,
+              ),
+            ),
+          ),
+          pw.Divider(
+            thickness: 2,
+            color: PdfColors.green900,
+          ),
+          pw.Center(
+            child: pw.Text(
+              "$currentTerm REPORT SHEET - $currentSession",
+              style: pw.TextStyle(
+                fontSize: 13,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+          ),
+          pw.SizedBox(height: 12),
+          pw.Text("Name: ${s.name}"),
+          pw.Text("Admission No: ${s.admissionNo}"),
+          pw.Text("Class: ${s.studentClass}"),
+          pw.Text("Gender: ${s.gender}"),
+          pw.Text("Parent Phone: ${s.parentPhone}"),
+          pw.SizedBox(height: 10),
+          pw.Text("Total: $total"),
+          pw.Text("Average: ${avg.toStringAsFixed(1)}"),
+          pw.Text(
+            "Position: ${positionSuffix(pos)} / $totalStudents",
+          ),
+          pw.SizedBox(height: 10),
+          pw.Table(
+            border: pw.TableBorder.all(color: PdfColors.grey400),
+            children: [
+              pw.TableRow(
+                children: [
+                  pw.Text("Subject"),
+                  pw.Text("CA"),
+                  pw.Text("Exam"),
+                  pw.Text("Total"),
+                  pw.Text("Grade"),
+                ],
+              ),
+              for (var subj in schoolSubjects)
+                pw.TableRow(
+                  children: [
+                    pw.Text(subj),
+                    pw.Text(
+                      scores.containsKey(subj)
+                          ? "${scores[subj]![0]}"
+                          : "-",
+                    ),
+                    pw.Text(
+                      scores.containsKey(subj)
+                          ? "${scores[subj]![1]}"
+                          : "-",
+                    ),
+                    pw.Text(
+                      scores.containsKey(subj)
+                          ? "${scores[subj]![0] + scores[subj]![1]}"
+                          : "No Score",
+                    ),
+                    pw.Text(
+                      scores.containsKey(subj)
+                          ? gradeFor(
+                              scores[subj]![0] + scores[subj]![1],
+                            )
+                          : "-",
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          pw.SizedBox(height: 12),
+          if (s.teacherRemark.isNotEmpty)
+            pw.Text("Remark: ${s.teacherRemark}"),
+          if (s.teacherNote.isNotEmpty)
+            pw.Text("Note: ${s.teacherNote}"),
+        ],
+      );
+    },
+  );
+}
+
+Future<void> printOneStudentReport(Student s) async {
+  final pdf = pw.Document();
+  pdf.addPage(buildReportSheetPage(s));
+  await Printing.layoutPdf(
+    onLayout: (format) async => pdf.save(),
+  );
+}
+
+Future<void> printAllStudentsInClass(String cls) async {
+  final pdf = pw.Document();
+  final students = schoolStudents
+      .where((s) => s.studentClass == cls)
+      .toList();
+  students.sort(
+    (a, b) => totalForStudent(b.admissionNo).compareTo(
+      totalForStudent(a.admissionNo),
+    ),
+  );
+  for (var s in students) {
+    pdf.addPage(buildReportSheetPage(s));
+  }
+  await Printing.layoutPdf(
+    onLayout: (format) async => pdf.save(),
+  );
+}
+
+Future<void> shareOneStudentPdf(Student s) async {
+  final file = await makeReportPdfFile(s);
+  await Share.shareXFiles(
+    [XFile(file.path)],
+    text: whatsappMessageForStudent(s),
+  );
+}
+
+Future<void> saveSchoolDataOffline() async {
+  final p = await SharedPreferences.getInstance();
+  await p.setStringList('schoolClasses', schoolClasses);
+  await p.setStringList('schoolSubjects', schoolSubjects);
+  await p.setString('schoolTerm', currentTerm);
+  await p.setString('schoolSession', currentSession);
+  await p.setString(
+    'idCardStyle',
+    schoolIdCardStyle == IdCardStyle.vertical
+        ? 'vertical'
+        : 'horizontal',
+  );
+  await p.setStringList(
+    'schoolStudents',
+    schoolStudents.map((s) {
+      return jsonEncode({
+        'name': s.name,
+        'adm': s.admissionNo,
+        'cls': s.studentClass,
+        'gender': s.gender,
+        'phone': s.parentPhone,
+        'note': s.teacherNote,
+        'remark': s.teacherRemark,
+      });
+    }).toList(),
+  );
+  await p.setString('resultScores', jsonEncode(resultScores));
+}
+
+Future<void> loadSchoolDataOffline() async {
+  final p = await SharedPreferences.getInstance();
+  final c = p.getStringList('schoolClasses');
+  if (c != null && c.isNotEmpty) schoolClasses = c;
+  final s = p.getStringList('schoolSubjects');
+  if (s != null && s.isNotEmpty) schoolSubjects = s;
+  currentTerm = p.getString('schoolTerm') ?? currentTerm;
+  currentSession = p.getString('schoolSession') ?? currentSession;
+  if (p.getString('idCardStyle') == 'horizontal') {
+    schoolIdCardStyle = IdCardStyle.horizontal;
+  }
+  final stu = p.getStringList('schoolStudents');
+  if (stu != null && stu.isNotEmpty) {
+    schoolStudents = stu.map((e) {
+      final m = jsonDecode(e);
+      return Student(
+        name: m['name'],
+        admissionNo: m['adm'],
+        studentClass: m['cls'],
+        gender: m['gender'] ?? 'Male',
+        parentPhone: m['phone'] ?? '',
+        teacherNote: m['note'] ?? '',
+        teacherRemark: m['remark'] ?? '',
+      );
+    }).toList();
+  }
+  final res = p.getString('resultScores');
+  if (res != null && res.isNotEmpty) {
+    try {
+      final d = jsonDecode(res) as Map<String, dynamic>;
+      resultScores = d.map((k, v) {
+        final inner = (v as Map<String, dynamic>).map(
+          (sk, sv) => MapEntry(sk, List<int>.from(sv)),
+        );
+        return MapEntry(k, inner);
+      });
+    } catch (e) {}
+  }
+}
+
+Future<void> saveAttendanceOffline() async {
+  final p = await SharedPreferences.getInstance();
+  await p.setString('attendanceMap', jsonEncode(attendanceMap));
+  await p.setStringList(
+    'pendingSync',
+    pendingSyncAttendance.map((e) => jsonEncode(e)).toList(),
+  );
+}
+
+Future<void> loadAttendanceOffline() async {
+  final p = await SharedPreferences.getInstance();
+  final a = p.getString('attendanceMap');
+  if (a != null && a.isNotEmpty) {
+    try {
+      final d = jsonDecode(a) as Map<String, dynamic>;
+      attendanceMap = d.map(
+        (k, v) => MapEntry(k, List<String>.from(v)),
+      );
+    } catch (e) {}
+  }
+  final pen = p.getStringList('pendingSync');
+  if (pen != null) {
+    pendingSyncAttendance = pen.map((e) {
+      return Map<String, dynamic>.from(jsonDecode(e));
+    }).toList();
+  }
+}
+
+Future<int> syncAttendanceToFirebase() async {
+  if (pendingSyncAttendance.isEmpty) return 0;
+  int synced = 0;
+  try {
+    for (var item in List.from(pendingSyncAttendance)) {
+      final docId =
+          "${item['date']}_${item['class']}_${item['adm']}"
+              .replaceAll('/', '-');
+      await FirebaseFirestore.instance
+          .collection('school_attendance')
+          .doc(docId)
+          .set({
+        ...item,
+        'timestamp': FieldValue.serverTimestamp(),
+      });
+      pendingSyncAttendance.remove(item);
+      synced++;
+    }
+    await saveAttendanceOffline();
+  } catch (e) {}
+  return synced;
+}
+
+Future<void> loadAttendanceFromFirebase(
+  String dateKey,
+  String cls,
+) async {
+  try {
+    final snap = await FirebaseFirestore.instance
+        .collection('school_attendance')
+        .where('date', isEqualTo: dateKey)
+        .where('class', isEqualTo: cls)
+        .get();
+    final key = "${dateKey}_$cls";
+    attendanceMap[key] = snap.docs
+        .map((d) => d.data()['adm'] as String)
+        .toList();
+    await saveAttendanceOffline();
+  } catch (e) {}
+}
+
+class SchoolApp extends StatelessWidget {
+  const SchoolApp({super.key});
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'DL4ALL Attendance',
+      title: 'FSTC Jalingo - School App',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.green),
         useMaterial3: true,
-        elevatedButtonTheme: ElevatedButtonThemeData(
-          style: ElevatedButton.styleFrom(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-          ),
-        ),
       ),
       home: const HomeScreen(),
     );
   }
 }
 
-// ---------------- HOME ----------------
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    _trySync();
+  }
+
+  void _trySync() async {
+    final s = await syncAttendanceToFirebase();
+    if (s > 0 && mounted) setState(() {});
+  }
+
+  Widget _btn({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required Widget screen,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      height: 56,
+      child: ElevatedButton.icon(
+        icon: Icon(icon),
+        label: Text(label),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: Colors.white,
+        ),
+        onPressed: () async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => screen),
+          );
+          setState(() {});
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -101,1615 +729,823 @@ class HomeScreen extends StatelessWidget {
         actions: [
           IconButton(
             icon: const Icon(Icons.info_outline, color: Colors.green),
-            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AboutScreen())),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const AboutScreen(),
+              ),
+            ),
           ),
         ],
       ),
       body: SafeArea(
         child: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              children: [
-                const SizedBox(height: 6),
-                Container(
-                  width: 150,
-                  height: 150,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            children: [
+              Container(
+                width: 150,
+                height: 150,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.green.shade100,
+                    width: 3,
+                  ),
+                ),
+                child: ClipOval(
+                  child: Image.asset(
+                    appLogo,
+                    width: 130,
+                    height: 130,
+                    fit: BoxFit.contain,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                "FSTC JALINGO",
+                style: TextStyle(
+                  fontSize: 32,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.green,
+                ),
+              ),
+              const Text(
+                "Federal Science & Technical School",
+                style: TextStyle(
+                  fontSize: 15,
+                  color: Colors.black54,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.green,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Text(
+                  "SCHOOL APP - OFFLINE + AUTO SYNC",
+                  style: TextStyle(
                     color: Colors.white,
-                    shape: BoxShape.circle,
-                    boxShadow: [BoxShadow(color: Colors.green.withOpacity(0.15), blurRadius: 20, offset: const Offset(0, 8))],
-                    border: Border.all(color: Colors.green.shade100, width: 3),
+                    fontWeight: FontWeight.bold,
                   ),
-                  child: ClipOval(child: Image.asset(appLogo, width: 130, height: 130, fit: BoxFit.contain)),
                 ),
-                const SizedBox(height: 16),
-                const Text("DL4ALL", style: TextStyle(fontSize: 44, fontWeight: FontWeight.w900, color: Colors.green, letterSpacing: 1)),
-                const Text("Digital Literacy For All", style: TextStyle(fontSize: 16, color: Colors.black54, fontWeight: FontWeight.w500)),
-                const SizedBox(height: 8),
+              ),
+              const SizedBox(height: 12),
+              if (currentTeacher != null)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                  decoration: BoxDecoration(color: Colors.green, borderRadius: BorderRadius.circular(20)),
-                  child: const Text("JALINGO CDS GROUP", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
-                ),
-                const SizedBox(height: 32),
-                SizedBox(
-                  width: double.infinity, height: 56,
-                  child: ElevatedButton.icon(
-                    icon: const Icon(Icons.verified_user, size: 22),
-                    label: const Text("I AM LEADER", style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white, elevation: 3),
-                    onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LeaderLoginScreen())),
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.shade50,
+                    borderRadius: BorderRadius.circular(10),
                   ),
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  width: double.infinity, height: 56,
-                  child: OutlinedButton.icon(
-                    icon: const Icon(Icons.person, size: 22),
-                    label: const Text("I AM MEMBER", style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.blue, side: const BorderSide(color: Colors.blue, width: 1.5), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30))),
-                    onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MemberScreen())),
-                  ),
-                ),
-                const SizedBox(height: 40),
-                const Divider(),
-                const SizedBox(height: 10),
-                const Text("© 2026 DL4ALL - Jalingo | Taraba State", style: TextStyle(color: Colors.black54, fontSize: 12, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-                const SizedBox(height: 12),
-                TextButton(
-                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AboutScreen())),
-                  child: const Text("About DL4ALL", style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ---------------- ABOUT ----------------
-class AboutScreen extends StatelessWidget {
-  const AboutScreen({super.key});
-  Widget _sectionTitle(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Colors.green, letterSpacing: 0.5)),
-    );
-  }
-  Widget _personCard({required String role, required String name, bool highlight = false}) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: highlight ? Colors.green.shade50 : Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: highlight ? Colors.green.shade200 : Colors.grey.shade200),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(role.toUpperCase(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Colors.green.shade700, letterSpacing: 0.5)),
-          const SizedBox(height: 4),
-          Text(name, style: TextStyle(fontSize: highlight ? 17 : 16, fontWeight: highlight ? FontWeight.w900 : FontWeight.bold, color: Colors.black87)),
-        ],
-      ),
-    );
-  }
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text("About DL4ALL"), backgroundColor: Colors.green, foregroundColor: Colors.white, centerTitle: true),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Column(
-                children: [
-                  Container(
-                    width: 110, height: 110, padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, border: Border.all(color: Colors.green.shade100, width: 3)),
-                    child: ClipOval(child: Image.asset(appLogo, width: 94, height: 94, fit: BoxFit.contain)),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text("DL4ALL - Jalingo", style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.green)),
-                  const Text("Digital Literacy For All", style: TextStyle(color: Colors.black54)),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            const Divider(),
-            const SizedBox(height: 16),
-            _sectionTitle("ABOUT DL4ALL"),
-            const Text(
-              "DL4ALL - Digital Literacy For All is a Community Development Service (CDS) under the National Youth Service Corps (NYSC), aimed at training corps members and community members on basic digital skills, computer literacy, and safe use of the internet.",
-              style: TextStyle(fontSize: 14, height: 1.5, color: Colors.black87),
-            ),
-            const SizedBox(height: 24),
-            _sectionTitle("CDS SCHEDULE"),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: Colors.green.shade50, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.green.shade100)),
-              child: const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text("CDS Day: Every Wednesday", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                  SizedBox(height: 4),
-                  Text("Time: 10:00 AM - 12:00 PM", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                  SizedBox(height: 4),
-                  Text("Venue: NYSC Secretariat, Hammaruwa Way, Jalingo", style: TextStyle(fontSize: 14)),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            _sectionTitle("OUR OFFICE"),
-            const Text(
-              "DL4ALL CDS Office,\nNYSC Secretariat, Hammaruwa Way, Jalingo,\nTaraba State.",
-              style: TextStyle(fontSize: 14, height: 1.5, color: Colors.black87),
-            ),
-            const SizedBox(height: 24),
-            const Divider(),
-            const SizedBox(height: 16),
-            _sectionTitle("NYSC LEADERSHIP (TARABA STATE)"),
-            _personCard(role: "NYSC State Coordinator", name: "Mr. Ella Aji Williams"),
-            _personCard(role: "Zonal Inspector", name: "Mr. Yakubu Bitrus"),
-            _personCard(role: "LGI - Jalingo", name: "Mr. Lafal Clement"),
-            _personCard(role: "DL4ALL Schedule Officer", name: "Mr. Eze Ikechukwu"),
-            const SizedBox(height: 12),
-            const Divider(),
-            const SizedBox(height: 16),
-            _sectionTitle("DL4ALL LEADERSHIP (JALINGO)"),
-            const Text("Elected 21st October 2026", style: TextStyle(color: Colors.grey, fontSize: 12, fontStyle: FontStyle.italic)),
-            const SizedBox(height: 12),
-            _personCard(role: "President", name: "IDAJILI JOHN OJOCHEGBE", highlight: true),
-            _personCard(role: "Vice President", name: "Abdulganiyu Nafisat"),
-            _personCard(role: "General Secretary", name: "Obas Deborah Bosede"),
-            _personCard(role: "Assistant General Secretary", name: "Clementine Anthony"),
-            _personCard(role: "Treasurer", name: "Kenger Kagher"),
-            _personCard(role: "Financial Secretary", name: "Solomon Mchiater Ibo"),
-            _personCard(role: "Welfare Secretary", name: "Aikoye Iko-Ojo Loveth"),
-            _personCard(role: "Project Manager", name: "HABIBU ARMAYAU ISAH", highlight: true),
-            _personCard(role: "Provost", name: "Emmanuel Joshua Godwin"),
-            _personCard(role: "Director of Socials", name: "Maimunat Muhammed Babale"),
-            _personCard(role: "Head of Hackathon", name: "Israel Igbana"),
-            _personCard(role: "Head of School Adoption", name: "Ali Emmanuel"),
-            _personCard(role: "PRO I", name: "Ritgak Aaron Meji"),
-            _personCard(role: "PRO II", name: "Michael Abednego"),
-            const SizedBox(height: 12),
-            const Divider(),
-            const SizedBox(height: 16),
-            _sectionTitle("APP DEVELOPER"),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: Colors.green.shade50, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.green.shade200)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text("APP DEVELOPED BY", style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Colors.green, letterSpacing: 0.5)),
-                  const SizedBox(height: 6),
-                  const Text("HABIBU ARMAYAU ISAH", style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19)),
-                  const SizedBox(height: 4),
-                  const Text("TR/26B/1651  |  DL4ALL Project Manager", style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 13)),
-                  const SizedBox(height: 12),
-                  GestureDetector(
-                    onTap: () {
-                      Clipboard.setData(const ClipboardData(text: developerPhone));
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Developer number copied'), duration: Duration(seconds: 2)));
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.green.shade100)),
-                      child: Text("Developer Contact: $developerPhone  •  Tap to copy", style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 13)),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            const Divider(),
-            const SizedBox(height: 12),
-            const Center(child: Text("Version 1.0.0+9", textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 12))),
-            const SizedBox(height: 8),
-            const Center(child: Text("© 2026 DL4ALL - Jalingo | Real Impact, Not Just Numbers", textAlign: TextAlign.center, style: TextStyle(color: Colors.grey, fontSize: 11))),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ---------------- LEADER LOGIN ----------------
-class LeaderLoginScreen extends StatefulWidget {
-  const LeaderLoginScreen({super.key});
-  @override
-  State<LeaderLoginScreen> createState() => _LeaderLoginScreenState();
-}
-class _LeaderLoginScreenState extends State<LeaderLoginScreen> {
-  final userController = TextEditingController();
-  final passController = TextEditingController();
-  String status = "";
-  bool isLoading = false;
-  bool showPassword = false;
-
-  void login() async {
-    final username = userController.text.trim().toUpperCase();
-    final password = passController.text.trim();
-
-    if (username.isEmpty || password.isEmpty) {
-      setState(() => status = "Enter Username and Password");
-      return;
-    }
-    setState(() { isLoading = true; status = ""; });
-
-    try {
-      final docSnap = await FirebaseFirestore.instance
-          .collection('app_config')
-          .doc('leader_auth')
-          .get();
-
-      if (docSnap.exists) {
-        String expectedUsername = docSnap.data()?['username'] ?? "DL4ALL";
-        String expectedPassword = docSnap.data()?['password'] ?? "";
-
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('cached_leader_user', expectedUsername);
-        await prefs.setString('cached_leader_pass', expectedPassword);
-
-        if (username == expectedUsername && password == expectedPassword) {
-          if (!mounted) return;
-          Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const LeaderScreen()));
-        } else {
-          setState(() {
-            isLoading = false;
-            status = "Wrong Username or Password";
-          });
-        }
-      } else {
-        await _verifyWithLocalCache(username, password);
-      }
-    } catch (e) {
-      await _verifyWithLocalCache(username, password);
-    }
-  }
-
-  Future<void> _verifyWithLocalCache(String username, String password) async {
-    final prefs = await SharedPreferences.getInstance();
-    String expectedUsername = prefs.getString('cached_leader_user') ?? "DL4ALL";
-    String expectedPassword = prefs.getString('cached_leader_pass') ?? "JALINGO2026";
-
-    if (username == expectedUsername && password == expectedPassword) {
-      if (!mounted) return;
-      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const LeaderScreen()));
-    } else {
-      setState(() {
-        isLoading = false;
-        status = "Wrong Username or Password (Offline mode)";
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    userController.dispose();
-    passController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text("Leader Login"), backgroundColor: Colors.green, foregroundColor: Colors.white, centerTitle: true),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 120, height: 120, padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, border: Border.all(color: Colors.green.shade100, width: 3), boxShadow: [BoxShadow(color: Colors.green.withOpacity(0.12), blurRadius: 15, offset: const Offset(0, 6))]),
-              child: ClipOval(child: Image.asset(appLogo, width: 104, height: 104, fit: BoxFit.contain)),
-            ),
-            const SizedBox(height: 16),
-            const Text("LEADER ONLY", style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: Colors.green)),
-            const SizedBox(height: 30),
-            TextField(
-              controller: userController,
-              textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(labelText: "Username", hintText: "DL4ALL", border: OutlineInputBorder(), prefixIcon: Icon(Icons.person)),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: passController,
-              obscureText: !showPassword,
-              decoration: InputDecoration(
-                labelText: "Password",
-                border: const OutlineInputBorder(),
-                prefixIcon: const Icon(Icons.lock),
-                suffixIcon: IconButton(
-                  icon: Icon(showPassword ? Icons.visibility : Icons.visibility_off),
-                  onPressed: () => setState(() => showPassword = !showPassword),
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: double.infinity, height: 54,
-              child: ElevatedButton(
-                onPressed: isLoading ? null : login,
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
-                child: isLoading ? const CircularProgressIndicator(color: Colors.white) : const Text("LOGIN AS LEADER", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (status.isNotEmpty) Text(status, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ---------------- LEADER ----------------
-class LeaderScreen extends StatefulWidget {
-  const LeaderScreen({super.key});
-  @override
-  State<LeaderScreen> createState() => _LeaderScreenState();
-}
-class _LeaderScreenState extends State<LeaderScreen> {
-  String status = "";
-  int tabIndex = 0;
-  String sessionCode = "";
-  String wallQrData = "";
-  bool _backupScanLocked = false;
-  String _lastScannedCode = "";
-  final GlobalKey _wallQrKey = GlobalKey();
-  bool isSavingWallQr = false;
-  Timer? _statusTimer;
-  String savedSessionCode = "";
-  bool hasSavedSession = false;
-  String _lastMarkedName = "";
-  bool _showMarkedPopup = false;
-  String searchQuery = "";
-  final searchController = TextEditingController();
-  final List<String> batchOrder = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
-  List<AttendanceRecord> attendanceList = [];
-  StreamSubscription? _attendanceSubscription;
-
-  void showMsg(String msg) {
-    _statusTimer?.cancel();
-    setState(() => status = msg);
-    _statusTimer = Timer(const Duration(seconds: 3), () {
-      if (!mounted) return;
-      setState(() => status = "");
-    });
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _loadSavedSession();
-  }
-
-  @override
-  void dispose() {
-    _statusTimer?.cancel();
-    _attendanceSubscription?.cancel();
-    searchController.dispose();
-    super.dispose();
-  }
-
-  String getTodayDate() {
-    final now = DateTime.now();
-    return "${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}";
-  }
-
-  Future<void> _saveSession() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('dl4all_session_date', getTodayDate());
-    await prefs.setString('dl4all_session_code', sessionCode);
-  }
-
-  Future<void> _clearSavedSession() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('dl4all_session_date');
-    await prefs.remove('dl4all_session_code');
-  }
-
-  Future<void> _loadSavedSession() async {
-    final prefs = await SharedPreferences.getInstance();
-    final String? savedDate = prefs.getString('dl4all_session_date');
-    final String? savedCode = prefs.getString('dl4all_session_code');
-    if (savedDate == getTodayDate() && savedCode != null && savedCode.isNotEmpty) {
-      if (!mounted) return;
-      setState(() {
-        savedSessionCode = savedCode;
-        hasSavedSession = true;
-      });
-      _listenToLiveAttendance(savedCode);
-    } else {
-      if (savedDate != null && savedDate != getTodayDate()) {
-        await _clearSavedSession();
-      }
-    }
-  }
-
-  void _listenToLiveAttendance(String code) {
-    _attendanceSubscription?.cancel();
-    _attendanceSubscription = FirebaseFirestore.instance
-        .collection('attendance_records')
-        .where('date', isEqualTo: getTodayDate())
-        .snapshots()
-        .listen((snapshot) {
-      final records = snapshot.docs.map((doc) => AttendanceRecord.fromMap(doc.data())).toList();
-      if (mounted) {
-        setState(() {
-          attendanceList = records;
-        });
-      }
-    }, onError: (e) {
-      showMsg("Connection issue: ${e.toString()}");
-    });
-  }
-
-  void _generateSession() {
-    final rnd = Random();
-    sessionCode = (1000 + rnd.nextInt(9000)).toString();
-  }
-
-  void start() async {
-    final prefs = await SharedPreferences.getInstance();
-    final String? savedDate = prefs.getString('dl4all_session_date');
-    final String? savedCode = prefs.getString('dl4all_session_code');
-    if (savedDate == getTodayDate() && savedCode != null && savedCode.isNotEmpty) {
-      sessionCode = savedCode;
-    } else {
-      _generateSession();
-      await _saveSession();
-    }
-    _listenToLiveAttendance(sessionCode);
-    setState(() {
-      wallQrData = "DL4ALL|$sessionCode";
-      hasSavedSession = true;
-      savedSessionCode = sessionCode;
-      tabIndex = 0;
-    });
-    showMsg("Session Live: $sessionCode");
-  }
-
-  void startNewSession() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text("Start New Session?"),
-        content: const Text("This will generate a new Meeting Code."),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text("CANCEL")),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(c, true),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
-            child: const Text("YES, NEW CODE"),
-          ),
-        ],
-      ),
-    );
-    if (confirm != true) return;
-    await _clearSavedSession();
-    _generateSession();
-    await _saveSession();
-    _listenToLiveAttendance(sessionCode);
-    setState(() {
-      wallQrData = "DL4ALL|$sessionCode";
-      hasSavedSession = true;
-      savedSessionCode = sessionCode;
-      tabIndex = 0;
-    });
-  }
-
-  void onBackupScan(BarcodeCapture capture) async {
-    if (_backupScanLocked) return;
-    final String? code = capture.barcodes.first.rawValue;
-    if (code == null || !code.startsWith("DL4ALL-MEMBER|")) return;
-    if (code == _lastScannedCode) return;
-    _backupScanLocked = true;
-    _lastScannedCode = code;
-    final parts = code.split("|");
-    if (parts.length < 4) {
-      _backupScanLocked = false;
-      return;
-    }
-    final name = parts[1];
-    final memberCode = parts[2].toUpperCase();
-    final batch = parts[3];
-    final now = DateTime.now();
-    final time = "${now.hour}:${now.minute.toString().padLeft(2, '0')}";
-    final date = getTodayDate();
-    
-    final docId = "${date.replaceAll('/', '-')}_${memberCode.replaceAll('/', '-')}";
-    final docRef = FirebaseFirestore.instance.collection('attendance_records').doc(docId);
-    
-    final docSnap = await docRef.get();
-    if (docSnap.exists) {
-      HapticFeedback.heavyImpact();
-      SystemSound.play(SystemSoundType.alert);
-      setState(() {
-        _lastMarkedName = "$name\nALREADY MARKED";
-        _showMarkedPopup = true;
-      });
-      showMsg("$memberCode already marked");
-    } else {
-      final newRecord = AttendanceRecord(
-        name: name,
-        code: memberCode,
-        batch: batch,
-        time: time,
-        date: date,
-        meetingCode: sessionCode.isEmpty ? savedSessionCode : sessionCode,
-      );
-      await docRef.set(newRecord.toMap());
-      
-      HapticFeedback.vibrate();
-      SystemSound.play(SystemSoundType.click);
-      Future.delayed(const Duration(milliseconds: 300), () {
-        SystemSound.play(SystemSoundType.click);
-        HapticFeedback.vibrate();
-      });
-      setState(() {
-        _lastMarkedName = "$name\n$memberCode - Batch $batch";
-        _showMarkedPopup = true;
-      });
-      showMsg("$name marked");
-    }
-    Future.delayed(const Duration(milliseconds: 2500), () {
-      if (mounted) setState(() => _showMarkedPopup = false);
-    });
-    Future.delayed(const Duration(seconds: 2), () {
-      _backupScanLocked = false;
-      _lastScannedCode = "";
-    });
-  }
-
-  void copyList() {
-    if (attendanceList.isEmpty) {
-      showMsg("No attendance yet");
-      return;
-    }
-    String text = "DL4ALL JALINGO ATTENDANCE - ${getTodayDate()}\n\n";
-    for (var batch in batchOrder) {
-      final group = attendanceList.where((e) => e.batch == batch).toList();
-      if (group.isEmpty) continue;
-      text += "BATCH $batch - ${group.length} Present\n";
-      for (int i = 0; i < group.length; i++) {
-        text += "${i + 1}. ${group[i].name} | ${group[i].code} | Batch ${group[i].batch} | ${group[i].date} | ${group[i].time}\n";
-      }
-      text += "\n";
-    }
-    Clipboard.setData(ClipboardData(text: text));
-    showMsg("Copied");
-  }
-
-  void exportToExcel() async {
-    if (attendanceList.isEmpty) {
-      showMsg("No attendance yet");
-      return;
-    }
-    try {
-      var excel = Excel.createExcel();
-      Sheet sheet = excel['DL4ALL Attendance'];
-      excel.setDefaultSheet('DL4ALL Attendance');
-
-      sheet.appendRow([
-        TextCellValue('S/N'),
-        TextCellValue('Full Name'),
-        TextCellValue('State Code'),
-        TextCellValue('Batch'),
-        TextCellValue('Date'),
-        TextCellValue('Time Marked'),
-      ]);
-
-      for (int col = 0; col < 6; col++) {
-        var cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0));
-        cell.cellStyle = CellStyle(bold: true, backgroundColorHex: ExcelColor.green, fontColorHex: ExcelColor.white);
-      }
-
-      int sn = 1;
-      for (var batch in batchOrder) {
-        final group = attendanceList.where((e) => e.batch == batch).toList();
-        for (var r in group) {
-          sheet.appendRow([
-            IntCellValue(sn++),
-            TextCellValue(r.name),
-            TextCellValue(r.code),
-            TextCellValue(r.batch),
-            TextCellValue(r.date),
-            TextCellValue(r.time),
-          ]);
-        }
-      }
-
-      sheet.setColumnWidth(0, 8);
-      sheet.setColumnWidth(1, 30);
-      sheet.setColumnWidth(2, 18);
-      sheet.setColumnWidth(3, 10);
-      sheet.setColumnWidth(4, 15);
-      sheet.setColumnWidth(5, 15);
-
-      final fileBytes = excel.save();
-      if (fileBytes == null) {
-        showMsg("Export failed");
-        return;
-      }
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/DL4ALL_Attendance_${getTodayDate().replaceAll('/', '-')}.xlsx');
-      await file.writeAsBytes(fileBytes);
-      await Share.shareXFiles([XFile(file.path)], text: 'DL4ALL Jalingo Attendance - ${getTodayDate()}', subject: 'DL4ALL Attendance');
-      showMsg("Excel Ready");
-    } catch (e) {
-      showMsg("Export failed");
-    }
-  }
-
-  void clearList() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text("Clear Today's List?"),
-        content: const Text("This will remove present members for this date locally and on Cloud."),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text("CANCEL")),
-          ElevatedButton(onPressed: () => Navigator.pop(c, true), style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white), child: const Text("CLEAR ALL")),
-        ],
-      ),
-    );
-    if (confirm != true) return;
-    
-    final snap = await FirebaseFirestore.instance.collection('attendance_records').where('date', isEqualTo: getTodayDate()).get();
-    for (var doc in snap.docs) {
-      await doc.reference.delete();
-    }
-
-    setState(() {
-      attendanceList.clear();
-      searchQuery = "";
-      searchController.clear();
-    });
-    showMsg("List cleared");
-  }
-
-  void _showFullRosterModal(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        return DraggableScrollableSheet(
-          initialChildSize: 0.9,
-          maxChildSize: 0.95,
-          minChildSize: 0.5,
-          builder: (context, scrollController) {
-            return Container(
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Column(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 12),
-                    decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)),
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        "Full Roster (${attendanceList.length} Present)",
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.green),
+                        "Logged in as: ${currentTeacher!.name}",
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          color: Colors.blue,
+                        ),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.pop(context),
+                      Text(
+                        "My Classes: ${currentTeacher!.assignedClasses.join(', ')}",
+                      ),
+                      Text(
+                        "My Subjects: ${currentTeacher!.assignedSubjects.join(', ')}",
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            currentTeacher = null;
+                            isAdminLoggedIn = false;
+                          });
+                        },
+                        child: const Text("LOGOUT"),
                       ),
                     ],
                   ),
-                  const Divider(),
-                  Expanded(
-                    child: ListView.builder(
-                      controller: scrollController,
-                      padding: const EdgeInsets.only(bottom: 24),
-                      itemCount: attendanceList.length,
-                      itemBuilder: (context, index) {
-                        final item = attendanceList[index];
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 6),
-                          child: ListTile(
-                            dense: true,
-                            leading: CircleAvatar(
-                              radius: 14,
-                              backgroundColor: Colors.green,
-                              foregroundColor: Colors.white,
-                              child: Text(
-                                "${index + 1}",
-                                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
+                ),
+              if (pendingSyncAttendance.isNotEmpty)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.cloud_off,
+                        color: Colors.orange,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          "${pendingSyncAttendance.length} waiting to sync",
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () async {
+                          final s = await syncAttendanceToFirebase();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                s > 0
+                                    ? "$s synced!"
+                                    : "No internet yet",
                               ),
                             ),
-                            title: Text(
-                              item.name,
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                            ),
-                            subtitle: Text("${item.code} • Batch ${item.batch}"),
-                            trailing: Text(
-                              item.time,
-                              style: const TextStyle(color: Colors.grey, fontSize: 12),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+                          );
+                          setState(() {});
+                        },
+                        child: const Text("SYNC NOW"),
+                      ),
+                    ],
                   ),
-                ],
+                ),
+              const SizedBox(height: 16),
+              _btn(
+                icon: Icons.login,
+                label: "Teacher Login",
+                color: Colors.green,
+                screen: const LoginScreen(),
               ),
-            );
-          },
-        );
-      },
+              const SizedBox(height: 12),
+              _btn(
+                icon: Icons.people,
+                label: "Students",
+                color: Colors.blue,
+                screen: const StudentsScreen(),
+              ),
+              const SizedBox(height: 12),
+              _btn(
+                icon: Icons.check_circle,
+                label: "Attendance",
+                color: Colors.orange,
+                screen: const AttendanceScreen(),
+              ),
+              const SizedBox(height: 12),
+              _btn(
+                icon: Icons.grade,
+                label: "Results / Scores",
+                color: Colors.purple,
+                screen: const ResultsScreen(),
+              ),
+              const SizedBox(height: 12),
+              _btn(
+                icon: Icons.badge,
+                label: "ID Cards",
+                color: Colors.teal,
+                screen: const IdCardScreen(),
+              ),
+              const SizedBox(height: 12),
+              _btn(
+                icon: Icons.settings,
+                label: "Admin Settings",
+                color: Colors.grey,
+                screen: const AdminScreen(),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                "$currentTerm - $currentSession - ${schoolStudents.length} Students",
+                style: const TextStyle(
+                  color: Colors.black54,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final userC = TextEditingController();
+  final passC = TextEditingController();
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text("Teacher Login")),
+      body: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          children: [
+            TextField(
+              controller: userC,
+              decoration: const InputDecoration(
+                labelText: "Username (e.g MUSA)",
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: passC,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: "Password",
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: ElevatedButton(
+                onPressed: () {
+                  final u = userC.text.trim().toUpperCase();
+                  try {
+                    final t = schoolTeachers.firstWhere(
+                      (e) =>
+                          e.username == u &&
+                          e.password == passC.text.trim(),
+                    );
+                    setState(() {
+                      currentTeacher = t;
+                    });
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text("Welcome ${t.name}"),
+                      ),
+                    );
+                    Navigator.pop(context);
+                  } catch (e) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text("Wrong username or password"),
+                      ),
+                    );
+                  }
+                },
+                child: const Text("LOGIN"),
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              "Demo: MUSA / 1234 - AMINA / 1234 - JOHN / 1234",
+              style: TextStyle(fontSize: 11, color: Colors.black54),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class StudentsScreen extends StatefulWidget {
+  const StudentsScreen({super.key});
+  @override
+  State<StudentsScreen> createState() => _StudentsScreenState();
+}
+
+class _StudentsScreenState extends State<StudentsScreen> {
+  String filterClass = 'All';
+  @override
+  Widget build(BuildContext context) {
+    final list = filterClass == 'All'
+        ? schoolStudents
+        : schoolStudents
+            .where((s) => s.studentClass == filterClass)
+            .toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text("Students")),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => _addStudent(),
+        child: const Icon(Icons.add),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: DropdownButtonFormField<String>(
+              value: filterClass,
+              decoration: const InputDecoration(
+                labelText: "Filter by Class",
+                border: OutlineInputBorder(),
+              ),
+              items: ['All', ...schoolClasses].map((c) {
+                return DropdownMenuItem(value: c, child: Text(c));
+              }).toList(),
+              onChanged: (v) => setState(() => filterClass = v!),
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: list.length,
+              itemBuilder: (c, i) {
+                final s = list[i];
+                return Card(
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      child: Text(s.name[0]),
+                    ),
+                    title: Text(
+                      s.name,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    subtitle: Text(
+                      "${s.admissionNo} - ${s.studentClass} - ${s.gender}",
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.picture_as_pdf),
+                      onPressed: () => printOneStudentReport(s),
+                    ),
+                    onTap: () => _editStudent(s),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 
-  void _showChangePasswordDialog(BuildContext context) {
-    final newPassController = TextEditingController();
-    
-    showDialog(
+  void _addStudent() async {
+    final nameC = TextEditingController();
+    final admC = TextEditingController();
+    final phoneC = TextEditingController();
+    String cls = schoolClasses[0];
+    String gender = 'Male';
+    final ok = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text("Change Leader Password"),
-        content: TextField(
-          controller: newPassController,
-          obscureText: true,
-          decoration: const InputDecoration(
-            labelText: "New Password",
-            border: OutlineInputBorder(),
-            hintText: "Enter at least 6 characters",
+      builder: (c) => AlertDialog(
+        title: const Text("Add Student"),
+        content: SingleChildScrollView(
+          child: Column(
+            children: [
+              TextField(
+                controller: nameC,
+                decoration: const InputDecoration(
+                  labelText: "Full Name",
+                ),
+              ),
+              TextField(
+                controller: admC,
+                decoration: const InputDecoration(
+                  labelText: "Admission No",
+                ),
+              ),
+              TextField(
+                controller: phoneC,
+                decoration: const InputDecoration(
+                  labelText: "Parent Phone",
+                ),
+              ),
+              DropdownButtonFormField(
+                value: cls,
+                items: schoolClasses.map((e) {
+                  return DropdownMenuItem(
+                    value: e,
+                    child: Text(e),
+                  );
+                }).toList(),
+                onChanged: (v) => cls = v!,
+              ),
+            ],
           ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text("CANCEL"),
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text("Cancel"),
           ),
           ElevatedButton(
-            onPressed: () async {
-              final newPass = newPassController.text.trim();
-              if (newPass.length < 6) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text("Password must be at least 6 characters")),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text("Save"),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && nameC.text.isNotEmpty) {
+      setState(() {
+        schoolStudents.add(
+          Student(
+            name: nameC.text,
+            admissionNo: admC.text,
+            studentClass: cls,
+            gender: gender,
+            parentPhone: phoneC.text,
+          ),
+        );
+      });
+      await saveSchoolDataOffline();
+    }
+  }
+
+  void _editStudent(Student s) async {
+    final noteC = TextEditingController(text: s.teacherNote);
+    final remarkC = TextEditingController(text: s.teacherRemark);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(s.name),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: remarkC,
+              decoration: const InputDecoration(
+                labelText: "Teacher Remark",
+              ),
+            ),
+            TextField(
+              controller: noteC,
+              decoration: const InputDecoration(
+                labelText: "Teacher Note",
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text("Cancel"),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text("Save"),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      setState(() {
+        s.teacherRemark = remarkC.text;
+        s.teacherNote = noteC.text;
+      });
+      await saveSchoolDataOffline();
+    }
+  }
+}
+
+class AttendanceScreen extends StatefulWidget {
+  const AttendanceScreen({super.key});
+  @override
+  State<AttendanceScreen> createState() => _AttendanceScreenState();
+}
+
+class _AttendanceScreenState extends State<AttendanceScreen> {
+  String cls = 'SS1A';
+  @override
+  Widget build(BuildContext context) {
+    final key = "${todayKey()}_$cls";
+    final present = attendanceMap[key] ?? [];
+    final students = schoolStudents
+        .where((s) => s.studentClass == cls)
+        .toList();
+    return Scaffold(
+      appBar: AppBar(
+        title: Text("Attendance - $cls - ${todayDisplay()}"),
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: DropdownButtonFormField(
+              value: cls,
+              items: schoolClasses.map((e) {
+                return DropdownMenuItem(value: e, child: Text(e));
+              }).toList(),
+              onChanged: (v) => setState(() => cls = v!),
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: students.length,
+              itemBuilder: (c, i) {
+                final s = students[i];
+                final isPresent = present.contains(s.admissionNo);
+                return CheckboxListTile(
+                  value: isPresent,
+                  title: Text(s.name),
+                  subtitle: Text(s.admissionNo),
+                  onChanged: (v) async {
+                    setState(() {
+                      if (v == true) {
+                        present.add(s.admissionNo);
+                        pendingSyncAttendance.add({
+                          'date': todayKey(),
+                          'class': cls,
+                          'adm': s.admissionNo,
+                          'name': s.name,
+                        });
+                      } else {
+                        present.remove(s.admissionNo);
+                      }
+                      attendanceMap[key] = present;
+                    });
+                    await saveAttendanceOffline();
+                  },
                 );
-                return;
-              }
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: () async {
+                  final n = await syncAttendanceToFirebase();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        n > 0 ? "$n synced" : "Saved offline",
+                      ),
+                    ),
+                  );
+                  setState(() {});
+                },
+                child: const Text("SAVE & SYNC"),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
-              try {
-                await FirebaseFirestore.instance.collection('app_config').doc('leader_auth').set({
-                  'username': 'DL4ALL',
-                  'password': newPass,
-                  'updatedAt': FieldValue.serverTimestamp(),
-                }, SetOptions(merge: true));
+class ResultsScreen extends StatefulWidget {
+  const ResultsScreen({super.key});
+  @override
+  State<ResultsScreen> createState() => _ResultsScreenState();
+}
 
-                final prefs = await SharedPreferences.getInstance();
-                await prefs.setString('cached_leader_pass', newPass);
-
-                if (!context.mounted) return;
-                Navigator.pop(context);
-                showMsg("Password updated successfully!");
-              } catch (e) {
-                showMsg("Failed to update password. Check connection.");
-              }
-            },
-            child: const Text("SAVE"),
+class _ResultsScreenState extends State<ResultsScreen> {
+  String cls = 'SS1A';
+  String subj = 'English';
+  @override
+  Widget build(BuildContext context) {
+    final students = schoolStudents
+        .where((s) => s.studentClass == cls)
+        .toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text("Results / Scores")),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField(
+                    value: cls,
+                    items: schoolClasses.map((e) {
+                      return DropdownMenuItem(
+                        value: e,
+                        child: Text(e),
+                      );
+                    }).toList(),
+                    onChanged: (v) => setState(() => cls = v!),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DropdownButtonFormField(
+                    value: subj,
+                    items: schoolSubjects.map((e) {
+                      return DropdownMenuItem(
+                        value: e,
+                        child: Text(e),
+                      );
+                    }).toList(),
+                    onChanged: (v) => setState(() => subj = v!),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: students.length,
+              itemBuilder: (c, i) {
+                final s = students[i];
+                final existing =
+                    resultScores[s.admissionNo]?[subj];
+                return Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                s.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                s.admissionNo,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.black54,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Expanded(
+                          child: scoreText(existing),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.edit),
+                          onPressed: () => _enterScore(s),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () => printAllStudentsInClass(cls),
+                    child: const Text("PRINT ALL"),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () =>
+                        shareAllReportsToParents(cls, context),
+                    child: const Text("SEND TO PARENTS"),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Future<void> _saveWallQrToGallery() async {
-    if (wallQrData.isEmpty) return;
-    setState(() { isSavingWallQr = true; });
-    try {
-      final RenderRepaintBoundary boundary = _wallQrKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-      var image = await boundary.toImage(pixelRatio: 3.0);
-      ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (byteData == null) throw "Could not capture";
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/DL4ALL_WALL_QR_$sessionCode.png');
-      await file.writeAsBytes(byteData.buffer.asUint8List());
-      if (await Gal.hasAccess()) {
-        await Gal.putImage(file.path);
-      } else {
-        bool granted = await Gal.requestAccess();
-        if (!granted) {
-          setState(() { isSavingWallQr = false; });
-          showMsg("Allow Gallery permission");
-          return;
-        }
-        await Gal.putImage(file.path);
-      }
-      setState(() { isSavingWallQr = false; });
-      showMsg("Wall QR Saved");
-    } catch (e) {
-      setState(() { isSavingWallQr = false; });
-      showMsg("Save failed");
+  void _enterScore(Student s) async {
+    final caC = TextEditingController(
+      text: (resultScores[s.admissionNo]?[subj]?[0] ?? '').toString(),
+    );
+    final exC = TextEditingController(
+      text: (resultScores[s.admissionNo]?[subj]?[1] ?? '').toString(),
+    );
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text("${s.name} - $subj"),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: caC,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: "CA /40"),
+            ),
+            TextField(
+              controller: exC,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: "Exam /60",
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text("Cancel"),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text("Save"),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      final ca = int.tryParse(caC.text) ?? 0;
+      final ex = int.tryParse(exC.text) ?? 0;
+      setState(() {
+        resultScores.putIfAbsent(s.admissionNo, () => {});
+        resultScores[s.admissionNo]![subj] = [ca, ex];
+      });
+      await saveSchoolDataOffline();
     }
   }
+}
 
-  Future<void> _shareWallQr() async {
-    try {
-      final RenderRepaintBoundary boundary = _wallQrKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-      var image = await boundary.toImage(pixelRatio: 3.0);
-      ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (byteData == null) return;
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/DL4ALL_WALL_QR_$sessionCode.png');
-      await file.writeAsBytes(byteData.buffer.asUint8List());
-      await Share.shareXFiles([XFile(file.path)], text: 'DL4ALL Jalingo - WALL QR - Meeting Code $sessionCode');
-    } catch (e) {
-      showMsg("Share failed");
-    }
-  }
-
-  List<AttendanceRecord> get _filteredList {
-    if (searchQuery.trim().isEmpty) return attendanceList;
-    final q = searchQuery.trim().toLowerCase();
-    return attendanceList.where((e) => e.name.toLowerCase().contains(q) || e.code.toLowerCase().contains(q)).toList();
-  }
-
+class IdCardScreen extends StatelessWidget {
+  const IdCardScreen({super.key});
   @override
   Widget build(BuildContext context) {
-    if (tabIndex == 1) {
-      return Scaffold(
-        backgroundColor: Colors.white,
-        appBar: AppBar(
-          title: const Text("WALL QR"),
-          backgroundColor: Colors.green,
-          foregroundColor: Colors.white,
-          centerTitle: true,
-          leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => setState(() => tabIndex = 0)),
-        ),
-        body: _buildWallQr(),
-      );
-    }
-    if (tabIndex == 2) {
-      return Scaffold(
-        backgroundColor: Colors.black,
-        appBar: AppBar(
-          title: const Text("BACKUP SCAN"),
-          backgroundColor: Colors.orange,
-          foregroundColor: Colors.white,
-          centerTitle: true,
-          leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => setState(() => tabIndex = 0)),
-          actions: [
-            Center(child: Padding(padding: const EdgeInsets.only(right: 12), child: Text("${attendanceList.length}", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)))),
-          ],
-        ),
-        body: Column(
-          children: [
-            if (status.isNotEmpty)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                color: Colors.orange.shade50,
-                child: Text(status, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-              child: Row(
-                children: [
-                  Expanded(child: _tabButton(0, "LIVE LIST")),
-                  const SizedBox(width: 6),
-                  Expanded(child: _tabButton(1, "WALL QR")),
-                  const SizedBox(width: 6),
-                  Expanded(child: _tabButton(2, "BACKUP SCAN")),
-                ],
-              ),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: Stack(
-                    children: [
-                      MobileScanner(onDetect: onBackupScan),
-                      Center(
-                        child: Container(
-                          width: 280, height: 280,
-                          decoration: BoxDecoration(border: Border.all(color: Colors.green, width: 3), borderRadius: BorderRadius.circular(16)),
-                        ),
-                      ),
-                      if (_showMarkedPopup)
-                        Positioned.fill(
-                          child: Container(
-                            color: _lastMarkedName.contains("ALREADY") ? Colors.red.withOpacity(0.9) : Colors.green.withOpacity(0.92),
-                            child: Center(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(_lastMarkedName.contains("ALREADY") ? Icons.error : Icons.check_circle, size: 100, color: Colors.white),
-                                  const SizedBox(height: 16),
-                                  Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Text(_lastMarkedName, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold))),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text("PRESENT: ${attendanceList.length}  |  ${getTodayDate()}", style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
-            ),
-            const SizedBox(height: 12),
-          ],
-        ),
-      );
-    }
     return Scaffold(
-      appBar: AppBar(title: const Text("Leader - Live List"), backgroundColor: Colors.green, foregroundColor: Colors.white, centerTitle: true),
+      appBar: AppBar(title: const Text("ID Cards")),
+      body: ListView.builder(
+        itemCount: schoolStudents.length,
+        itemBuilder: (c, i) {
+          final s = schoolStudents[i];
+          return Card(
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundImage: AssetImage(appLogo),
+              ),
+              title: Text(s.name),
+              subtitle: Text(
+                "${s.admissionNo} - ${s.studentClass}",
+              ),
+              trailing: const Icon(Icons.badge),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class AdminScreen extends StatefulWidget {
+  const AdminScreen({super.key});
+  @override
+  State<AdminScreen> createState() => _AdminScreenState();
+}
+
+class _AdminScreenState extends State<AdminScreen> {
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text("Admin Settings")),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: Colors.green[50], borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.green.shade100)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(sessionCode.isEmpty ? (hasSavedSession ? "SAVED SESSION: $savedSessionCode" : "MEETING CODE: --") : "MEETING CODE: $sessionCode", style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Colors.green)),
-                  if (status.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(status, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                  ],
-                ],
-              ),
+            Text(
+              "Term: $currentTerm",
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            DropdownButton<String>(
+              value: currentTerm,
+              items: ['1st Term', '2nd Term', '3rd Term'].map((e) {
+                return DropdownMenuItem(value: e, child: Text(e));
+              }).toList(),
+              onChanged: (v) async {
+                setState(() => currentTerm = v!);
+                await saveSchoolDataOffline();
+              },
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(child: _tabButton(0, "LIVE LIST")),
-                const SizedBox(width: 6),
-                Expanded(child: _tabButton(1, "WALL QR")),
-                const SizedBox(width: 6),
-                Expanded(child: _tabButton(2, "BACKUP SCAN")),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 48,
-                    child: ElevatedButton(
-                      onPressed: start,
-                      style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 6)),
-                      child: FittedBox(child: Text(hasSavedSession && sessionCode.isEmpty ? "RESUME SESSION" : "START ATTENDANCE", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13))),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: SizedBox(
-                    height: 48,
-                    child: ElevatedButton(
-                      onPressed: copyList,
-                      style: ElevatedButton.styleFrom(backgroundColor: Colors.blue, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 6)),
-                      child: const FittedBox(child: Text("COPY LIST", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13))),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  height: 48, width: 48,
-                  decoration: BoxDecoration(color: Colors.red.shade50, borderRadius: BorderRadius.circular(24)),
-                  child: IconButton(onPressed: clearList, icon: const Icon(Icons.delete, color: Colors.red, size: 22)),
-                ),
-              ],
+            Text(
+              "Session: $currentSession",
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            if (hasSavedSession) ...[
-              SizedBox(
-                width: double.infinity, height: 44,
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.refresh, size: 18),
-                  label: const Text("START NEW SESSION", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red)),
-                  onPressed: startNewSession,
-                ),
-              ),
-              const SizedBox(height: 8),
-            ],
+            Text("Classes: ${schoolClasses.join(', ')}"),
+            const SizedBox(height: 8),
+            Text("Subjects: ${schoolSubjects.join(', ')}"),
+            const SizedBox(height: 16),
             SizedBox(
-              width: double.infinity, height: 44,
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.lock_reset, size: 18),
-                label: const Text("CHANGE LEADER PASSWORD", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                style: OutlinedButton.styleFrom(foregroundColor: Colors.green, side: const BorderSide(color: Colors.green)),
-                onPressed: () => _showChangePasswordDialog(context),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 48,
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.table_chart, size: 18),
-                      label: const FittedBox(child: Text("EXPORT EXCEL", style: TextStyle(fontWeight: FontWeight.bold))),
-                      style: ElevatedButton.styleFrom(backgroundColor: Colors.green.shade800, foregroundColor: Colors.white),
-                      onPressed: exportToExcel,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: SizedBox(
-                    height: 48,
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.format_list_bulleted, size: 18),
-                      label: const FittedBox(child: Text("VIEW ROSTER", style: TextStyle(fontWeight: FontWeight.bold))),
-                      style: OutlinedButton.styleFrom(foregroundColor: Colors.green, side: const BorderSide(color: Colors.green, width: 1.5)),
-                      onPressed: () => _showFullRosterModal(context),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text("DATE: ${getTodayDate()}  |  PRESENT: ${attendanceList.length}", style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Colors.green)),
-            const SizedBox(height: 8),
-            TextField(
-              controller: searchController,
-              onChanged: (v) => setState(() => searchQuery = v),
-              decoration: InputDecoration(
-                hintText: "Search name or State Code...",
-                prefixIcon: const Icon(Icons.search, color: Colors.green),
-                suffixIcon: searchQuery.isEmpty ? null : IconButton(icon: const Icon(Icons.clear), onPressed: () { searchController.clear(); setState(() => searchQuery = ""); }),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                filled: true,
-                fillColor: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Divider(),
-            _buildLiveList(),
-            const SizedBox(height: 4),
-            const Center(child: Text("© 2026 DL4ALL - Jalingo", textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: Colors.black54, fontWeight: FontWeight.bold))),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _tabButton(int index, String label) {
-    final bool active = tabIndex == index;
-    return SizedBox(
-      height: 40,
-      child: ElevatedButton(
-        onPressed: () => setState(() => tabIndex = index),
-        style: ElevatedButton.styleFrom(backgroundColor: active ? Colors.green : Colors.grey.shade200, foregroundColor: active ? Colors.white : Colors.black87, padding: const EdgeInsets.symmetric(horizontal: 4)),
-        child: FittedBox(child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11))),
-      ),
-    );
-  }
-
-  Widget _buildLiveList() {
-    final list = _filteredList;
-    if (attendanceList.isEmpty) {
-      return const Expanded(
-        child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.groups_outlined, size: 64, color: Colors.grey),
-              SizedBox(height: 12),
-              Text("No one has marked yet.", style: TextStyle(color: Colors.grey, fontSize: 16, fontWeight: FontWeight.bold)),
-            ],
-          ),
-        ),
-      );
-    }
-    if (list.isEmpty) {
-      return const Expanded(
-        child: Center(
-          child: Text("No match found", style: TextStyle(color: Colors.grey, fontWeight: FontWeight.bold)),
-        ),
-      );
-    }
-    List<Widget> widgets = [];
-    for (var batch in batchOrder) {
-      final group = list.where((e) => e.batch == batch).toList();
-      if (group.isEmpty) continue;
-      widgets.add(
-        Container(
-          width: double.infinity,
-          margin: const EdgeInsets.only(top: 10, bottom: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(color: Colors.green, borderRadius: BorderRadius.circular(20)),
-          child: Text("BATCH $batch - ${group.length} Present", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13)),
-        ),
-      );
-      for (int i = 0; i < group.length; i++) {
-        final r = group[i];
-        widgets.add(
-          Card(
-            elevation: 1,
-            margin: const EdgeInsets.only(bottom: 6),
-            child: ListTile(
-              leading: CircleAvatar(backgroundColor: Colors.green, foregroundColor: Colors.white, child: Text(r.batch, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-              title: Text("${i + 1}. ${r.name}", style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text("${r.code} - Batch ${r.batch}"),
-              trailing: Text(r.time, style: const TextStyle(fontWeight: FontWeight.bold)),
-            ),
-          ),
-        );
-      }
-    }
-    return Expanded(
-      child: ListView(
-        padding: const EdgeInsets.only(bottom: 90, top: 4),
-        children: widgets,
-      ),
-    );
-  }
-
-  Widget _buildWallQr() {
-    if (wallQrData.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.qr_code_2, size: 80, color: Colors.grey.shade300),
-              const SizedBox(height: 16),
-              const Text("No QR Yet", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                onPressed: () => setState(() => tabIndex = 0),
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
-                child: const Text("GO BACK"),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
-      child: Column(
-        children: [
-          RepaintBoundary(
-            key: _wallQrKey,
-            child: Container(
               width: double.infinity,
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.green.shade200),
-              ),
-              child: Column(
-                children: [
-                  Container(
-                    width: 76, height: 76, padding: const EdgeInsets.all(5),
-                    decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                    child: ClipOval(child: Image.asset(appLogo, width: 66, height: 66, fit: BoxFit.contain)),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text("DL4ALL - JALINGO", style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.green, letterSpacing: 0.5)),
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(color: Colors.green, borderRadius: BorderRadius.circular(20)),
-                    child: Text("MEETING CODE: $sessionCode", style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Colors.white)),
-                  ),
-                  const SizedBox(height: 20),
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final double qrSize = constraints.maxWidth * 0.82;
-                      return SizedBox(width: qrSize, height: qrSize, child: QrImageView(data: wallQrData, size: qrSize));
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  const Text("© 2026 DL4ALL Jalingo", style: TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold)),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity, height: 54,
-            child: ElevatedButton.icon(
-              icon: isSavingWallQr ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Icon(Icons.photo_library),
-              label: Text(isSavingWallQr ? "SAVING..." : "SAVE TO GALLERY", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
-              onPressed: isSavingWallQr ? null : _saveWallQrToGallery,
-            ),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity, height: 50,
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.share),
-              label: const Text("SHARE", style: TextStyle(fontWeight: FontWeight.bold)),
-              style: OutlinedButton.styleFrom(foregroundColor: Colors.blue, side: const BorderSide(color: Colors.blue)),
-              onPressed: _shareWallQr,
-            ),
-          ),
-          const SizedBox(height: 20),
-          SizedBox(
-            width: double.infinity, height: 50,
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.arrow_back),
-              label: const Text("BACK TO LIVE LIST", style: TextStyle(fontWeight: FontWeight.bold)),
-              style: OutlinedButton.styleFrom(foregroundColor: Colors.green, side: const BorderSide(color: Colors.green)),
-              onPressed: () => setState(() => tabIndex = 0),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------- MEMBER ----------------
-class MemberScreen extends StatefulWidget {
-  const MemberScreen({super.key});
-  @override
-  State<MemberScreen> createState() => _MemberScreenState();
-}
-
-class _MemberScreenState extends State<MemberScreen> {
-  final nameController = TextEditingController();
-  final codeController = TextEditingController();
-  final meetingCodeController = TextEditingController();
-  String? selectedBatch;
-  String status = "";
-  bool isError = false;
-  bool showScanner = false;
-  bool isLoading = false;
-  bool _wallScanLocked = false;
-  Timer? _msgTimer;
-  final List<String> batches = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
-
-  void showMsg(String msg, bool error) {
-    _msgTimer?.cancel();
-    setState(() { status = msg; isError = error; });
-    _msgTimer = Timer(const Duration(seconds: 5), () {
-      if (!mounted) return;
-      setState(() { status = ""; isError = false; });
-    });
-  }
-
-  @override
-  void dispose() {
-    _msgTimer?.cancel();
-    nameController.dispose();
-    codeController.dispose();
-    meetingCodeController.dispose();
-    super.dispose();
-  }
-
-  String _todayKey() {
-    final now = DateTime.now();
-    return "${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}";
-  }
-
-  bool _validateStateCode(String stateCode) {
-    final code = stateCode.trim().toUpperCase();
-    final RegExp nyscPattern = RegExp(r'^TR\/(25|26)[ABC]\/\d{3,4}$');
-    return nyscPattern.hasMatch(code);
-  }
-
-  void _processWallQrCode(String code) {
-    if (!code.startsWith("DL4ALL|")) {
-      showMsg("Not a valid DL4ALL QR", true);
-      return;
-    }
-    final parts = code.split("|");
-    if (parts.length >= 2) {
-      final codeExtracted = parts[1];
-      setState(() {
-        meetingCodeController.text = codeExtracted;
-        showScanner = false;
-      });
-      showMsg("QR Scanned - Meeting Code $codeExtracted Loaded", false);
-    }
-  }
-
-  void onWallQrScan(BarcodeCapture capture) async {
-    if (_wallScanLocked) return;
-    final String? code = capture.barcodes.first.rawValue;
-    if (code == null) return;
-    _wallScanLocked = true;
-    _processWallQrCode(code);
-    Future.delayed(const Duration(seconds: 2), () => _wallScanLocked = false);
-  }
-
-  Future<void> _uploadQrFromGallery() async {
-    try {
-      final picker = ImagePicker();
-      final XFile? picked = await picker.pickImage(source: ImageSource.gallery);
-      if (picked == null) return;
-      setState(() { status = "Reading QR..."; isError = false; });
-      final controller = MobileScannerController();
-      final BarcodeCapture? result = await controller.analyzeImage(picked.path);
-      await controller.dispose();
-      if (result == null || result.barcodes.isEmpty) {
-        showMsg("No QR found", true);
-        return;
-      }
-      final String? code = result.barcodes.first.rawValue;
-      if (code == null) return;
-      _processWallQrCode(code);
-    } catch (e) {
-      showMsg("Could not read QR", true);
-    }
-  }
-
-  void mark() async {
-    final name = nameController.text.trim();
-    final stateCode = codeController.text.trim().toUpperCase();
-    final meetingCode = meetingCodeController.text.trim();
-
-    if (name.isEmpty) {
-      showMsg("Please enter your Full Name", true);
-      return;
-    }
-    if (stateCode.isEmpty) {
-      showMsg("Please enter your State Code", true);
-      return;
-    }
-    if (!_validateStateCode(stateCode)) {
-      showMsg("Invalid format! Use format: TR/26B/1651", true);
-      return;
-    }
-    if (selectedBatch == null) {
-      showMsg("Please select your Batch", true);
-      return;
-    }
-
-    // --- DYNAMIC BATCH CORRESPONDENCE CHECK ---
-    final upperCode = stateCode.toUpperCase();
-    if (upperCode.contains('A') && selectedBatch != 'A1' && selectedBatch != 'A2') {
-      showMsg("Batch mismatch! Members with Batch A state codes must select Batch A1 or A2.", true);
-      return;
-    }
-    if (upperCode.contains('B') && selectedBatch != 'B1' && selectedBatch != 'B2') {
-      showMsg("Batch mismatch! Members with Batch B state codes must select Batch B1 or B2.", true);
-      return;
-    }
-    if (upperCode.contains('C') && selectedBatch != 'C1' && selectedBatch != 'C2') {
-      showMsg("Batch mismatch! Members with Batch C state codes must select Batch C1 or C2.", true);
-      return;
-    }
-    // ------------------------------------------
-
-    if (meetingCode.isEmpty) {
-      showMsg("Scan Wall QR or type the Meeting Code", true);
-      return;
-    }
-
-    // --- DEVICE LOCK CHECK ---
-    final prefs = await SharedPreferences.getInstance();
-    final today = _todayKey();
-    final lastMarkedDate = prefs.getString('device_marked_date') ?? "";
-    final lastMarkedCode = prefs.getString('device_marked_code') ?? "";
-
-    if (lastMarkedDate == today) {
-      showMsg("This phone already submitted attendance today for ($lastMarkedCode). Only one attendance per device is allowed.", true);
-      return;
-    }
-    // -------------------------
-
-    setState(() { isLoading = true; status = "Submitting attendance..."; isError = false; });
-
-    final docId = "${today.replaceAll('/', '-')}_${stateCode.replaceAll('/', '-')}";
-    final docRef = FirebaseFirestore.instance.collection('attendance_records').doc(docId);
-
-    try {
-      final docSnap = await docRef.get();
-      if (docSnap.exists) {
-        setState(() => isLoading = false);
-        showMsg("Attendance already marked for today.", true);
-        return;
-      }
-
-      final now = DateTime.now();
-      final timeStr = "${now.hour}:${now.minute.toString().padLeft(2, '0')}";
-
-      final record = AttendanceRecord(
-        name: name.toUpperCase(),
-        code: stateCode,
-        batch: selectedBatch!,
-        time: timeStr,
-        date: today,
-        meetingCode: meetingCode,
-      );
-
-      await docRef.set(record.toMap());
-
-      // Save device lock so this phone can't submit again today
-      await prefs.setString('device_marked_date', today);
-      await prefs.setString('device_marked_code', stateCode);
-
-      setState(() => isLoading = false);
-      showMsg("Attendance marked successfully! - Batch $selectedBatch", false);
-    } catch (e) {
-      setState(() => isLoading = false);
-      showMsg("Connection error. Please check your internet connection.", true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text("Member Check-in"), backgroundColor: Colors.blue, foregroundColor: Colors.white, centerTitle: true),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          children: [
-            const Text("DL4ALL Jalingo", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 54,
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.qr_code_scanner, size: 20),
-                      label: const FittedBox(child: Text("SCAN WALL QR", style: TextStyle(fontWeight: FontWeight.bold))),
-                      style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
-                      onPressed: () => setState(() => showScanner = !showScanner),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: SizedBox(
-                    height: 54,
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.photo_library, size: 20),
-                      label: const FittedBox(child: Text("GALLERY QR", style: TextStyle(fontWeight: FontWeight.bold))),
-                      style: OutlinedButton.styleFrom(foregroundColor: Colors.green, side: const BorderSide(color: Colors.green)),
-                      onPressed: _uploadQrFromGallery,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            if (showScanner) ...[
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 240,
-                child: ClipRRect(borderRadius: BorderRadius.circular(12), child: MobileScanner(onDetect: onWallQrScan)),
-              ),
-            ],
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                const Expanded(child: Divider()),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Text("OR TYPE MEETING CODE", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey.shade700, fontSize: 12)),
-                ),
-                const Expanded(child: Divider()),
-              ],
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: meetingCodeController,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: "Meeting Code (e.g. 4521)",
-                hintText: "Enter Code shown on Leader Screen",
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.key, color: Colors.green),
-              ),
-            ),
-            const SizedBox(height: 14),
-            TextField(controller: nameController, decoration: const InputDecoration(labelText: "Full Name", border: OutlineInputBorder(), prefixIcon: Icon(Icons.person))),
-            const SizedBox(height: 14),
-            TextField(controller: codeController, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: "State Code e.g TR/26B/1651", border: OutlineInputBorder(), prefixIcon: Icon(Icons.badge))),
-            const SizedBox(height: 14),
-            DropdownButtonFormField<String>(
-              value: selectedBatch,
-              decoration: const InputDecoration(labelText: "Select Batch", border: OutlineInputBorder(), prefixIcon: Icon(Icons.group)),
-              items: batches.map((b) => DropdownMenuItem(value: b, child: Text('Batch $b'))).toList(),
-              onChanged: (v) => setState(() => selectedBatch = v),
-            ),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: double.infinity, height: 56,
               child: ElevatedButton(
-                onPressed: isLoading ? null : mark,
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.blue, foregroundColor: Colors.white),
-                child: isLoading
-                    ? const CircularProgressIndicator(color: Colors.white)
-                    : const Text("MARK MY ATTENDANCE", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity, height: 50,
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.badge_outlined),
-                label: const Text("MY ID CARD", style: TextStyle(fontWeight: FontWeight.bold)),
-                style: OutlinedButton.styleFrom(foregroundColor: Colors.green, side: const BorderSide(color: Colors.green)),
-                onPressed: () {
-                  if (nameController.text.trim().isEmpty || codeController.text.trim().isEmpty || selectedBatch == null) {
-                    showMsg("Please enter Name, State Code, and Batch first.", true);
-                    return;
-                  }
-                  if (!_validateStateCode(codeController.text.trim())) {
-                    showMsg("Please check your State Code format.", true);
-                    return;
-                  }
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => MemberIdCard(name: nameController.text.trim().toUpperCase(), stateCode: codeController.text.trim().toUpperCase(), batch: selectedBatch!)));
+                onPressed: () async {
+                  await saveSchoolDataOffline();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text("Saved")),
+                  );
                 },
+                child: const Text("SAVE"),
               ),
             ),
-            const SizedBox(height: 20),
-            if (status.isNotEmpty)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: BoxDecoration(
-                  color: isError ? Colors.amber.shade50 : Colors.green.shade50,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: isError ? Colors.amber.shade300 : Colors.green.shade300),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      isError ? Icons.info_outline : Icons.check_circle_outline,
-                      color: isError ? Colors.amber.shade800 : Colors.green.shade700,
-                      size: 22,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        status,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                          color: isError ? Colors.amber.shade900 : Colors.green.shade900,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            const SizedBox(height: 30),
-            const Divider(),
-            const SizedBox(height: 8),
-            const Text("© 2026 DL4ALL - Jalingo", style: TextStyle(fontSize: 11, color: Colors.black54, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
           ],
         ),
       ),
@@ -1717,164 +1553,31 @@ class _MemberScreenState extends State<MemberScreen> {
   }
 }
 
-// ---------------- MEMBER ID CARD ----------------
-class MemberIdCard extends StatefulWidget {
-  final String name;
-  final String stateCode;
-  final String batch;
-  const MemberIdCard({super.key, required this.name, required this.stateCode, required this.batch});
-  @override
-  State<MemberIdCard> createState() => _MemberIdCardState();
-}
-class _MemberIdCardState extends State<MemberIdCard> {
-  final GlobalKey _cardKey = GlobalKey();
-  String status = "";
-  bool isSaving = false;
-  Timer? _timer;
-
-  void _showTemp(String msg) {
-    _timer?.cancel();
-    setState(() => status = msg);
-    _timer = Timer(const Duration(seconds: 3), () {
-      if (!mounted) return;
-      setState(() => status = "");
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  Future<File?> _captureCard() async {
-    try {
-      final RenderRepaintBoundary boundary = _cardKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-      var image = await boundary.toImage(pixelRatio: 3.0);
-      ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (byteData == null) return null;
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/DL4ALL_ID_${widget.stateCode.replaceAll('/', '_')}.png');
-      await file.writeAsBytes(byteData.buffer.asUint8List());
-      return file;
-    } catch (e) {
-      _showTemp("Could not capture card");
-      return null;
-    }
-  }
-
-  void _saveDirectToGallery() async {
-    setState(() { isSaving = true; status = "Saving..."; });
-    try {
-      final file = await _captureCard();
-      if (file == null) {
-        setState(() { isSaving = false; status = "Failed to save"; });
-        return;
-      }
-      if (await Gal.hasAccess()) {
-        await Gal.putImage(file.path);
-      } else {
-        bool granted = await Gal.requestAccess();
-        if (!granted) {
-          setState(() { isSaving = false; });
-          _showTemp("Allow Gallery permission");
-          return;
-        }
-        await Gal.putImage(file.path);
-      }
-      setState(() { isSaving = false; });
-      _showTemp("Saved");
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('ID Card Saved'), backgroundColor: Colors.green, duration: Duration(seconds: 2)),
-      );
-    } catch (e) {
-      setState(() { isSaving = false; });
-      _showTemp("Save failed");
-    }
-  }
-
-  void _shareCard() async {
-    final file = await _captureCard();
-    if (file == null) return;
-    await Share.shareXFiles([XFile(file.path)], text: 'My DL4ALL ID Card - ${widget.name} | ${widget.stateCode} | Batch ${widget.batch}');
-    _showTemp("Shared");
-  }
-
+class AboutScreen extends StatelessWidget {
+  const AboutScreen({super.key});
   @override
   Widget build(BuildContext context) {
-    final String cardData = "DL4ALL-MEMBER|${widget.name}|${widget.stateCode}|${widget.batch}";
     return Scaffold(
-      appBar: AppBar(title: const Text("My ID Card"), backgroundColor: Colors.green, foregroundColor: Colors.white, centerTitle: true),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+      appBar: AppBar(title: const Text("About")),
+      body: Center(
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            RepaintBoundary(
-              key: _cardKey,
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.green.shade300, width: 2)),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 56, height: 56, padding: const EdgeInsets.all(3),
-                          decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                          child: ClipOval(child: Image.asset(appLogo, width: 50, height: 50, fit: BoxFit.contain)),
-                        ),
-                        const SizedBox(width: 10),
-                        const Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text("DL4ALL - JALINGO", style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Colors.green)),
-                            Text("COMMUNITY DEVELOPMENT SERVICE", style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.black54)),
-                          ],
-                        ),
-                      ],
-                    ),
-                    const Divider(height: 24),
-                    QrImageView(data: cardData, size: 220),
-                    const SizedBox(height: 12),
-                    Text(widget.name, textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900)),
-                    Text(widget.stateCode, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.green)),
-                    Container(
-                      margin: const EdgeInsets.only(top: 6),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-                      decoration: BoxDecoration(color: Colors.green, borderRadius: BorderRadius.circular(20)),
-                      child: Text("BATCH ${widget.batch}", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
-                    ),
-                    const SizedBox(height: 6),
-                    const Text("© 2026 DL4ALL Jalingo", style: TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold)),
-                  ],
-                ),
+            Image.asset(appLogo, width: 120, height: 120),
+            const SizedBox(height: 12),
+            const Text(
+              "FSTC JALINGO",
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
+                color: Colors.green,
               ),
             ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity, height: 54,
-              child: ElevatedButton.icon(
-                icon: isSaving ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Icon(Icons.photo_library),
-                label: Text(isSaving ? "SAVING..." : "SAVE TO GALLERY", style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
-                onPressed: isSaving ? null : _saveDirectToGallery,
-              ),
+            const Text(
+              "Federal Science & Technical School, Jalingo",
             ),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity, height: 52,
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.share),
-                label: const Text("SHARE", style: TextStyle(fontWeight: FontWeight.bold)),
-                style: OutlinedButton.styleFrom(foregroundColor: Colors.blue, side: const BorderSide(color: Colors.blue)),
-                onPressed: _shareCard,
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (status.isNotEmpty)
-              Text(status, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green)),
+            const SizedBox(height: 8),
+            Text("$currentTerm - $currentSession"),
           ],
         ),
       ),

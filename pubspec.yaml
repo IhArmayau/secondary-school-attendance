@@ -1,7 +1,7 @@
 name: dl4all_attendance
-description: "DL4ALL Jalingo Attendance App"
+description: "DL4ALL Jalingo Attendance App - Now with FSTC Jalingo School App - Attendance, Results, Report Sheet, WhatsApp to Parent"
 publish_to: 'none'
-version: 1.0.0+9
+version: 1.0.0+10
 
 environment:
   sdk: ">=3.5.0 <4.0.0"
@@ -21,6 +21,10 @@ dependencies:
   excel: ^4.0.6
   firebase_core: ^3.8.0
   cloud_firestore: ^5.5.0
+  # NEW - FOR SCHOOL REPORT SHEET + WHATSAPP
+  pdf: ^3.11.3
+  printing: ^5.14.2
+  url_launcher: ^6.3.1
 
 dev_dependencies:
   flutter_test:
