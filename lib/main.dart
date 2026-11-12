@@ -776,19 +776,31 @@ class _ResultsScreenState extends State<ResultsScreen>{
       const SizedBox(width:8),
       Expanded(child:TextField(controller:exC, keyboardType:TextInputType.number, decoration:const InputDecoration(labelText:"Exam /60", border:OutlineInputBorder()))),
       const SizedBox(width:8),
-      ElevatedButton(onPressed:() async { final ca=int.tryParse(caC.text)??0; final ex=int.tryParse(exC.text)??0; if(ca>40 || ex>60){ ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text("CA max 40, Exam max 60"))); return; } setState(()=>{ resultScores.putIfAbsent(s.admissionNo, ()=>{})[subj]=[ca,ex] }); await saveSchoolDataOffline(); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("Saved ${s.name} - $subj: ${ca+ex}"))); }, child:const Text("Save")),
+      ElevatedButton(onPressed:() async {
+        final ca=int.tryParse(caC.text)??0;
+        final ex=int.tryParse(exC.text)??0;
+        if(ca>40 || ex>60){
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text("CA max 40, Exam max 60")));
+          return;
+        }
+        setState((){
+          resultScores.putIfAbsent(s.admissionNo, () => <String, List<int>>{})[subj] = [ca, ex];
+        });
+        await saveSchoolDataOffline();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("Saved ${s.name} - $subj: ${ca+ex}")));
+      }, child:const Text("Save")),
     ]);
   }
 }
 
-class IdCardsScreen extends StatefulWidget { const IdCardsScreen({super.key}); @override State<IdCardsScreen> createState()=>_IdCardsScreenState(); }
+class IdCardsScreen extends StatefulWidget { const IdCardsScreen({super.key}); @override State<IdCardScreen> createState()=>_IdCardsScreenState(); }
 class _IdCardsScreenState extends State<IdCardsScreen>{
   String filterClass='All';
   @override Widget build(BuildContext context){
     final classes=allowedClassesForCurrentUser();
     final list=schoolStudents.where((s)=> filterClass=='All' || s.studentClass==filterClass).toList();
     return Column(children:[
-      Padding(padding:const EdgeInsets.all(12), child:Row(children:[ Expanded(child:DropdownButtonFormField<String>(value:filterClass, items:['All', ...classes].map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>setState(()=>filterClass=v!))), const SizedBox(width:8), ElevatedButton(onPressed:() async { await printAllIdCardsInClass(filterClass); }, child:const Text("Print All")), const SizedBox(width:6), ElevatedButton(onPressed:() async { await shareAllIdCardsPdf(filterClass); }, child:const Text("Share PDF")) ])),
+      Padding(padding:const EdgeInsets.all(12), child:Row(children:[ Expanded(child:DropdownButtonFormField<String>(value:filterClass, items:[const DropdownMenuItem(value: 'All', child: Text('All')), ...classes.map((e)=>DropdownMenuItem(value:e, child:Text(e)))].toList(), onChanged:(v)=>setState(()=>filterClass=v!))), const SizedBox(width:8), ElevatedButton(onPressed:() async { await printAllIdCardsInClass(filterClass); }, child:const Text("Print All")), const SizedBox(width:6), ElevatedButton(onPressed:() async { await shareAllIdCardsPdf(filterClass); }, child:const Text("Share PDF")) ])),
       Padding(padding:const EdgeInsets.symmetric(horizontal:12), child:Container(padding:const EdgeInsets.all(10), decoration:BoxDecoration(color:Colors.blue[50], borderRadius:BorderRadius.circular(10)), child:Row(children:[ const Icon(Icons.info, color:Colors.blue, size:18), const SizedBox(width:6), Expanded(child:Text("Emergency on back: $schoolEmergencyNumber • Valid Till: $idCardValidTill — Style: ${schoolIdCardStyle.name.toUpperCase()}", style:const TextStyle(fontSize:11, fontWeight:FontWeight.bold))) ]))),
       Expanded(child:ListView.builder(itemCount:list.length, itemBuilder:(ctx,i){ final s=list[i]; return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:4), child:ListTile(leading:CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name)) : null), title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("${s.admissionNo} • ${s.studentClass} • Valid Till $idCardValidTill"), trailing:Row(mainAxisSize:MainAxisSize.min, children:[ IconButton(icon:const Icon(Icons.print, color:Colors.green), onPressed:()=>printOneIdCard(s)), IconButton(icon:const Icon(Icons.share, color:Colors.blue), onPressed:()=>shareOneIdCardPdf(s)) ]))); })),
     ]);
@@ -852,7 +864,12 @@ class _AdminScreenState extends State<AdminScreen>{
     ])),
   ])); }
   void _addTeacher() async {
-    final nameC=TextEditingController(); final userC=TextEditingController(); final passC=TextEditingController(); List<String> classes=[]; List<String> subjects=[]; bool isCT=false;
+    final nameC = TextEditingController();
+    final userC = TextEditingController();
+    final passC = TextEditingController();
+    List<String> classes = [];
+    List<String> subjects = [];
+    bool isCT = false;
     await showDialog<bool>(context:context, builder:(ctx)=>StatefulBuilder(builder: (context, setDialogState) {
       return AlertDialog(title:const Text("Add New Teacher"), content:SingleChildScrollView(child:Column(children:[
         TextField(controller:nameC, decoration:const InputDecoration(labelText:"Full Name e.g Mr. Habibu Armaya'u")),
@@ -873,5 +890,8 @@ class _AdminScreenState extends State<AdminScreen>{
   }
   void _editTeacher(Teacher t) async { final nameC=TextEditingController(text:t.name); final passC=TextEditingController(text:t.password); final ok=await showDialog<bool>(context:context, builder:(c)=>AlertDialog(title:Text("Edit - ${t.name}"), content:Column(mainAxisSize:MainAxisSize.min, children:[TextField(controller:nameC, decoration:const InputDecoration(labelText:"Full Name")), TextField(controller:passC, decoration:const InputDecoration(labelText:"Password"))]), actions:[TextButton(onPressed:()=>Navigator.pop(c,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(c,true), child:const Text("Save"))])); if(ok==true){ setState(()=>{ t.name=nameC.text, t.password=passC.text }); await saveTeachersOffline(); } }
   void _changePass() async { final oldC=TextEditingController(); final newC=TextEditingController(); final ok=await showDialog<bool>(context:context, builder:(c)=>AlertDialog(title:const Text("Change My Password"), content:Column(mainAxisSize:MainAxisSize.min, children:[TextField(controller:oldC, decoration:const InputDecoration(labelText:"Old Password")), TextField(controller:newC, decoration:const InputDecoration(labelText:"New Password"))]), actions:[TextButton(onPressed:()=>Navigator.pop(c,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(c,true), child:const Text("Save"))])); if(ok==true){ final done=await changeAdminPassword(oldC.text, newC.text); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(done?"Password changed":"Failed"))); } }
-  void _addAdmin() async { final nameC=TextEditingController(); final userC=TextEditingController(); final passC=TextEditingController(); final ok=await showDialog<bool>(context:context, builder:(c)=>AlertDialog(title:const Text("Add New Admin / Principal"), content:Column(mainAxisSize:MainAxisSize.min, children:[TextField(controller:nameC, decoration:const InputDecoration(labelText:"Full Name - For Principal use: Principal - Name")), TextField(controller:userC, decoration:const InputDecoration(labelText:"Username - For Principal use: PRINCIPAL")), TextField(controller:passC, decoration:const InputDecoration(labelText:"Password"))]), actions:[TextButton(onPressed:()=>Navigator.pop(c,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(c,true), child:const Text("Save"))])); if(ok==true){ await saveNewAdminToFirebase(userC.text, passC.text, nameC.text); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text("Admin / Principal added - Saves immediately"))); } }
+  void _addAdmin() async { final nameC=TextEditingController(); final userC=TextEditingController(); final passC=TextEditingController(); final ok=await showDialog<bool>(context:context, builder:(c)=>AlertDialog(title:const Text("Add New Admin / Principal"), content:Column(mainAxisSize:MainAxisSize.min, children:[TextField(controller:nameC, decoration:const InputDecoration(labelText:"Full Name - For Principal use: Principal - Name")), TextField(controller:userC, decoration:const InputDecoration(labelText:"Username - For Principal use: PRINCIPAL")), TextField(controller:passC, decoration:const InputDecoration(labelText:"Password"))]), actions:[TextButton(onPressed:()=>Navigator.pop(c,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(c,true), child:const Text("Save"))])); if(ok==true){ await saveNewAdminToFirebase(userC.text, passC.text, nameC.text); ScaffoldMessenger.of(const AContext(context) ?? context).showSnackBar(const SnackBar(content:Text("Admin / Principal added - Saves immediately"))); } }
 }
+
+// Helper getter to resolve nullable context check warnings
+BuildContext? AContext(BuildContext context) => context.mounted ? context : null;
