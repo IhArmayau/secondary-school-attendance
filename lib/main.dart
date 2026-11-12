@@ -14,6 +14,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:image_picker/image_picker.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -157,6 +158,45 @@ Future<void> saveNewAdminToFirebase(
   } catch (e) {}
 }
 
+// ===== STUDENT PHOTO HELPER =====
+Future<String?> pickStudentPhoto(
+  BuildContext context,
+  ImageSource source,
+) async {
+  try {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(
+      source: source,
+      maxWidth: 800,
+      maxHeight: 800,
+      imageQuality: 80,
+    );
+    if (picked == null) return null;
+    // Copy to app documents so it stays after picker cache clears
+    final dir = await getApplicationDocumentsDirectory();
+    final ext = picked.path.split('.').last;
+    final fileName =
+        'student_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    final saved = await File(picked.path).copy('${dir.path}/$fileName');
+    return saved.path;
+  } catch (e) {
+    return null;
+  }
+}
+
+Widget studentPhotoWidget(Student s, double radius) {
+  if (s.photoPath.isNotEmpty && File(s.photoPath).existsSync()) {
+    return CircleAvatar(
+      radius: radius,
+      backgroundImage: FileImage(File(s.photoPath)),
+    );
+  }
+  return CircleAvatar(
+    radius: radius,
+    child: Text(s.name.isNotEmpty ? s.name[0] : 'S'),
+  );
+}
+
 class Teacher {
   String name;
   String username;
@@ -257,6 +297,7 @@ class Student {
   String parentPhone;
   String teacherNote;
   String teacherRemark;
+  String photoPath;
   Student({
     required this.name,
     required this.admissionNo,
@@ -265,6 +306,7 @@ class Student {
     this.parentPhone = '',
     this.teacherNote = '',
     this.teacherRemark = '',
+    this.photoPath = '',
   });
 }
 
@@ -638,7 +680,43 @@ Future<void> shareOneStudentPdf(Student s) async {
   );
 }
 
-// ===== ID CARD PDF - PRINT ONE OR ALL =====
+// ===== ID CARD PDF - WITH PHOTO =====
+pw.Widget idPhotoWidget(Student s, double w, double h) {
+  try {
+    if (s.photoPath.isNotEmpty && File(s.photoPath).existsSync()) {
+      final bytes = File(s.photoPath).readAsBytesSync();
+      return pw.ClipRRect(
+        horizontalRadius: 35,
+        verticalRadius: 35,
+        child: pw.Image(
+          pw.MemoryImage(bytes),
+          width: w,
+          height: h,
+          fit: pw.BoxFit.cover,
+        ),
+      );
+    }
+  } catch (e) {}
+  return pw.Container(
+    width: w,
+    height: h,
+    decoration: pw.BoxDecoration(
+      shape: pw.BoxShape.circle,
+      border: pw.Border.all(color: PdfColors.green900),
+    ),
+    child: pw.Center(
+      child: pw.Text(
+        s.name.isNotEmpty ? s.name[0] : "S",
+        style: pw.TextStyle(
+          fontSize: 28,
+          fontWeight: pw.FontWeight.bold,
+          color: PdfColors.green900,
+        ),
+      ),
+    ),
+  );
+}
+
 pw.Widget buildIdCardPdfWidget(Student s) {
   final isVertical = schoolIdCardStyle == IdCardStyle.vertical;
   if (isVertical) {
@@ -669,24 +747,7 @@ pw.Widget buildIdCardPdfWidget(Student s) {
             ),
           ),
           pw.Divider(color: PdfColors.green900, thickness: 1.5),
-          pw.Container(
-            width: 70,
-            height: 70,
-            decoration: pw.BoxDecoration(
-              shape: pw.BoxShape.circle,
-              border: pw.Border.all(color: PdfColors.green900),
-            ),
-            child: pw.Center(
-              child: pw.Text(
-                s.name.isNotEmpty ? s.name[0] : "S",
-                style: pw.TextStyle(
-                  fontSize: 28,
-                  fontWeight: pw.FontWeight.bold,
-                  color: PdfColors.green900,
-                ),
-              ),
-            ),
-          ),
+          idPhotoWidget(s, 70, 70),
           pw.SizedBox(height: 8),
           pw.Text(
             s.name,
@@ -789,6 +850,8 @@ pw.Widget buildIdCardPdfWidget(Student s) {
           ),
           pw.Column(
             children: [
+              idPhotoWidget(s, 80, 80),
+              pw.SizedBox(height: 6),
               pw.BarcodeWidget(
                 barcode: pw.Barcode.qrCode(),
                 data: s.admissionNo,
@@ -988,6 +1051,7 @@ Future<void> saveSchoolDataOffline() async {
         'phone': s.parentPhone,
         'note': s.teacherNote,
         'remark': s.teacherRemark,
+        'photo': s.photoPath,
       });
     }).toList(),
   );
@@ -1018,6 +1082,7 @@ Future<void> loadSchoolDataOffline() async {
         parentPhone: m['phone'] ?? '',
         teacherNote: m['note'] ?? '',
         teacherRemark: m['remark'] ?? '',
+        photoPath: m['photo'] ?? '',
       );
     }).toList();
   }
@@ -1704,9 +1769,7 @@ class _StudentsScreenState extends State<StudentsScreen> {
                 final s = list[i];
                 return Card(
                   child: ListTile(
-                    leading: CircleAvatar(
-                      child: Text(s.name[0]),
-                    ),
+                    leading: studentPhotoWidget(s, 22),
                     title: Text(
                       s.name,
                       style: const TextStyle(
@@ -1759,62 +1822,136 @@ class _StudentsScreenState extends State<StudentsScreen> {
     final phoneC = TextEditingController();
     String cls = schoolClasses[0];
     String gender = 'Male';
+    String photoPath = '';
     final ok = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: const Text("Add Student"),
-        content: SingleChildScrollView(
-          child: Column(
-            children: [
-              TextField(
-                controller: nameC,
-                decoration: const InputDecoration(
-                  labelText: "Full Name",
-                ),
+      builder: (c) => StatefulBuilder(
+        builder: (ctx, setD) {
+          return AlertDialog(
+            title: const Text("Add Student"),
+            content: SingleChildScrollView(
+              child: Column(
+                children: [
+                  // ===== PHOTO UPLOAD =====
+                  GestureDetector(
+                    onTap: () async {
+                      final p = await pickStudentPhoto(
+                        context,
+                        ImageSource.camera,
+                      );
+                      if (p != null) setD(() => photoPath = p);
+                    },
+                    child: Container(
+                      width: 100,
+                      height: 100,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade200,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.green),
+                      ),
+                      child: photoPath.isNotEmpty
+                          ? ClipOval(
+                              child: Image.file(
+                                File(photoPath),
+                                fit: BoxFit.cover,
+                              ),
+                            )
+                          : const Icon(
+                              Icons.camera_alt,
+                              size: 40,
+                              color: Colors.grey,
+                            ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    "Tap photo to take with Camera",
+                    style: TextStyle(fontSize: 11, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.camera_alt),
+                          label: const Text("Camera"),
+                          onPressed: () async {
+                            final p = await pickStudentPhoto(
+                              context,
+                              ImageSource.camera,
+                            );
+                            if (p != null) setD(() => photoPath = p);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.photo),
+                          label: const Text("Gallery"),
+                          onPressed: () async {
+                            final p = await pickStudentPhoto(
+                              context,
+                              ImageSource.gallery,
+                            );
+                            if (p != null) setD(() => photoPath = p);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: nameC,
+                    decoration: const InputDecoration(
+                      labelText: "Full Name",
+                    ),
+                  ),
+                  TextField(
+                    controller: admC,
+                    decoration: const InputDecoration(
+                      labelText: "Admission No",
+                    ),
+                  ),
+                  TextField(
+                    controller: phoneC,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: "Parent Phone",
+                    ),
+                  ),
+                  DropdownButtonFormField(
+                    value: cls,
+                    items: schoolClasses.map((e) {
+                      return DropdownMenuItem(
+                        value: e,
+                        child: Text(e),
+                      );
+                    }).toList(),
+                    onChanged: (v) => cls = v!,
+                  ),
+                  DropdownButtonFormField(
+                    value: gender,
+                    items: ['Male', 'Female'].map((e) {
+                      return DropdownMenuItem(value: e, child: Text(e));
+                    }).toList(),
+                    onChanged: (v) => gender = v!,
+                  ),
+                ],
               ),
-              TextField(
-                controller: admC,
-                decoration: const InputDecoration(
-                  labelText: "Admission No",
-                ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: const Text("Cancel"),
               ),
-              TextField(
-                controller: phoneC,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                  labelText: "Parent Phone",
-                ),
-              ),
-              DropdownButtonFormField(
-                value: cls,
-                items: schoolClasses.map((e) {
-                  return DropdownMenuItem(
-                    value: e,
-                    child: Text(e),
-                  );
-                }).toList(),
-                onChanged: (v) => cls = v!,
-              ),
-              DropdownButtonFormField(
-                value: gender,
-                items: ['Male', 'Female'].map((e) {
-                  return DropdownMenuItem(value: e, child: Text(e));
-                }).toList(),
-                onChanged: (v) => gender = v!,
+              ElevatedButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text("Save"),
               ),
             ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text("Cancel"),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text("Save"),
-          ),
-        ],
+          );
+        },
       ),
     );
     if (ok == true && nameC.text.isNotEmpty) {
@@ -1826,6 +1963,7 @@ class _StudentsScreenState extends State<StudentsScreen> {
             studentClass: cls,
             gender: gender,
             parentPhone: phoneC.text,
+            photoPath: photoPath,
           ),
         );
       });
@@ -1836,43 +1974,111 @@ class _StudentsScreenState extends State<StudentsScreen> {
   void _editStudent(Student s) async {
     final noteC = TextEditingController(text: s.teacherNote);
     final remarkC = TextEditingController(text: s.teacherRemark);
+    String photoPath = s.photoPath;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: Text(s.name),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: remarkC,
-              decoration: const InputDecoration(
-                labelText: "Teacher Remark",
+      builder: (c) => StatefulBuilder(
+        builder: (ctx, setD) {
+          return AlertDialog(
+            title: Text(s.name),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GestureDetector(
+                    onTap: () async {
+                      final p = await pickStudentPhoto(
+                        context,
+                        ImageSource.camera,
+                      );
+                      if (p != null) setD(() => photoPath = p);
+                    },
+                    child: Container(
+                      width: 90,
+                      height: 90,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.green),
+                        color: Colors.grey.shade200,
+                      ),
+                      child: photoPath.isNotEmpty &&
+                              File(photoPath).existsSync()
+                          ? ClipOval(
+                              child: Image.file(
+                                File(photoPath),
+                                fit: BoxFit.cover,
+                              ),
+                            )
+                          : const Icon(Icons.camera_alt, size: 35),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.camera_alt),
+                          label: const Text("Camera"),
+                          onPressed: () async {
+                            final p = await pickStudentPhoto(
+                              context,
+                              ImageSource.camera,
+                            );
+                            if (p != null) setD(() => photoPath = p);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.photo),
+                          label: const Text("Gallery"),
+                          onPressed: () async {
+                            final p = await pickStudentPhoto(
+                              context,
+                              ImageSource.gallery,
+                            );
+                            if (p != null) setD(() => photoPath = p);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: remarkC,
+                    decoration: const InputDecoration(
+                      labelText: "Teacher Remark",
+                    ),
+                  ),
+                  TextField(
+                    controller: noteC,
+                    decoration: const InputDecoration(
+                      labelText: "Teacher Note",
+                    ),
+                  ),
+                ],
               ),
             ),
-            TextField(
-              controller: noteC,
-              decoration: const InputDecoration(
-                labelText: "Teacher Note",
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: const Text("Cancel"),
               ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text("Cancel"),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text("Save"),
-          ),
-        ],
+              ElevatedButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text("Save"),
+              ),
+            ],
+          );
+        },
       ),
     );
     if (ok == true) {
       setState(() {
         s.teacherRemark = remarkC.text;
         s.teacherNote = noteC.text;
+        s.photoPath = photoPath;
       });
       await saveSchoolDataOffline();
     }
@@ -1941,6 +2147,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 final isPresent = present.contains(s.admissionNo);
                 return CheckboxListTile(
                   value: isPresent,
+                  secondary: studentPhotoWidget(s, 20),
                   title: Text(s.name),
                   subtitle: Text(s.admissionNo),
                   onChanged: (v) async {
@@ -2267,9 +2474,7 @@ class _IdCardScreenState extends State<IdCardScreen> {
                 final s = list[i];
                 return Card(
                   child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundImage: AssetImage(appLogo),
-                    ),
+                    leading: studentPhotoWidget(s, 22),
                     title: Text(s.name),
                     subtitle: Text(
                       "${s.admissionNo} - ${s.studentClass}",
@@ -2316,6 +2521,8 @@ class IdCardDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isVertical = schoolIdCardStyle == IdCardStyle.vertical;
+    final hasPhoto = student.photoPath.isNotEmpty &&
+        File(student.photoPath).existsSync();
     return Scaffold(
       appBar: AppBar(
         title: Text(student.name),
@@ -2342,7 +2549,16 @@ class IdCardDetailScreen extends StatelessWidget {
               child: isVertical
                   ? Column(
                       children: [
-                        Image.asset(appLogo, width: 90, height: 90),
+                        hasPhoto
+                            ? ClipOval(
+                                child: Image.file(
+                                  File(student.photoPath),
+                                  width: 90,
+                                  height: 90,
+                                  fit: BoxFit.cover,
+                                ),
+                              )
+                            : Image.asset(appLogo, width: 90, height: 90),
                         const Text(
                           "FSTC JALINGO",
                           style: TextStyle(
@@ -2382,7 +2598,20 @@ class IdCardDetailScreen extends StatelessWidget {
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Image.asset(appLogo, width: 80, height: 80),
+                              hasPhoto
+                                  ? ClipOval(
+                                      child: Image.file(
+                                        File(student.photoPath),
+                                        width: 80,
+                                        height: 80,
+                                        fit: BoxFit.cover,
+                                      ),
+                                    )
+                                  : Image.asset(
+                                      appLogo,
+                                      width: 80,
+                                      height: 80,
+                                    ),
                               Text(
                                 student.name,
                                 style: const TextStyle(
