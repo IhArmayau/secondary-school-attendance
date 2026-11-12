@@ -1,17 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- DL4ALL - Internet + Hotspot -->
+    <!-- FSTC Jalingo - Internet + Hotspot -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
 
-    <!-- DL4ALL - Location is required by Android to see WiFi / Hotspot -->
+    <!-- FSTC Jalingo - Location is required by Android to see WiFi / Hotspot -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
 
-    <!-- DL4ALL - METHOD 4 - ADDED -->
+    <!-- FSTC Jalingo - METHOD 4 - ADDED -->
     <!-- Camera = For Scanning Wall QR + Backup ID Card -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <!-- Nearby WiFi = For Android 12+ to connect to Hotspot without crash -->
@@ -23,7 +23,7 @@
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <application
-        android:label="DL4ALL Attendance"
+        android:label="FSTC Jalingo"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true">
