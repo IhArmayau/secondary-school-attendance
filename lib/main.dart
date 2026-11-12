@@ -269,7 +269,7 @@ List<Student> schoolStudents = [
 
 Map<String, Map<String, List<int>>> resultScores = {};
 Map<String, List<String>> attendanceMap = {};
-List> pendingSyncAttendance = {};
+List> pendingSyncAttendance = [];
 
 String todayKey(){ final n=DateTime.now(); return "${n.year}-${n.month.toString().padLeft(2,'0')}-${n.day.toString().padLeft(2,'0')}"; }
 String todayDisplay(){ final n=DateTime.now(); return "${n.day.toString().padLeft(2,'0')}/${n.month.toString().padLeft(2,'0')}/${n.year}"; }
