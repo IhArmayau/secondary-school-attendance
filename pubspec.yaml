@@ -1,0 +1,40 @@
+name: dl4all_attendance
+description: "DL4ALL Jalingo Attendance App"
+publish_to: 'none'
+version: 1.0.0+9
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  permission_handler: ^11.3.1
+  cupertino_icons: ^1.0.8
+  share_plus: ^11.0.0
+  path_provider: ^2.1.5
+  shared_preferences: ^2.3.3
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^7.0.0
+  gal: ^2.3.1
+  image_picker: ^1.1.2
+  excel: ^4.0.6
+  firebase_core: ^3.8.0
+  cloud_firestore: ^5.5.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/dl4all_logo.jpeg
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/dl4all_logo.jpeg"
+  image_path_android: "assets/icon/dl4all_logo.jpeg"
