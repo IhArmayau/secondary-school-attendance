@@ -31,9 +31,7 @@ List<String> schoolSubjects = ['English','Mathematics','Biology','Chemistry','Ph
 String currentTerm = '1st Term';
 String currentSession = '2025/2026';
 // ===== 2 TYPES - PROFESSIONAL =====
-// 1. Title Case - for App Screens (Login, Home, About)
 String schoolName = 'Federal Science & Technical College';
-// 2. CAPS - for Official Papers (Report Sheet PDF, ID Card)
 String schoolNameCaps = 'FEDERAL SCIENCE AND TECHNICAL COLLEGE, JALINGO';
 String schoolAddress = 'Jalingo - Taraba State';
 String adminDashboardFilter = 'All';
@@ -301,7 +299,10 @@ class _HomeScreenState extends State<HomeScreen>{
   @override void initState(){ super.initState(); _trySync(); }
   void _trySync() async { final s=await syncAttendanceToFirebase(); if(s>0&&mounted) setState((){}); }
   void _logout(){ setState((){ currentTeacher=null; isAdminLoggedIn=false; currentAdminName=null; currentAdminUsername=null; currentAdminDocId=null; }); }
-  Widget _loginBtn({required IconData icon, required String label, required String sub, required Color color, required Widget screen}){ return SizedBox(width:double.infinity,height:62, child:ElevatedButton(icon:Icon(icon, size:26), label:Column(crossAxisAlignment:CrossAxisAlignment.start, mainAxisSize:MainAxisSize.min, children:[Text(label, style:const TextStyle(fontWeight:FontWeight.bold, fontSize:16)), Text(sub, style:const TextStyle(fontSize:11, color:Colors.white70))]), style:ElevatedButton.styleFrom(backgroundColor:color, foregroundColor:Colors.white, shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)), alignment:Alignment.centerLeft, padding:const EdgeInsets.symmetric(horizontal:20)), onPressed:() async{ await Navigator.push(context, MaterialPageRoute(builder:(_)=>screen)); setState((){}); })); }
+  // FIXED FOR FLUTTER 3.50: use ElevatedButton.icon
+  Widget _loginBtn({required IconData icon, required String label, required String sub, required Color color, required Widget screen}){
+    return SizedBox(width:double.infinity,height:62, child:ElevatedButton.icon(icon:Icon(icon, size:26), label:Column(crossAxisAlignment:CrossAxisAlignment.start, mainAxisSize:MainAxisSize.min, children:[Text(label, style:const TextStyle(fontWeight:FontWeight.bold, fontSize:16)), Text(sub, style:const TextStyle(fontSize:11, color:Colors.white70))]), style:ElevatedButton.styleFrom(backgroundColor:color, foregroundColor:Colors.white, shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)), alignment:Alignment.centerLeft, padding:const EdgeInsets.symmetric(horizontal:20)), onPressed:() async{ await Navigator.push(context, MaterialPageRoute(builder:(_)=>screen)); setState((){}); }));
+  }
   Widget _gridCard({required IconData icon, required String label, required String sub, required Color color, required Widget screen}){
     return InkWell(onTap:() async{ await Navigator.push(context, MaterialPageRoute(builder:(_)=>screen)); setState((){}); }, child:Container(padding:const EdgeInsets.all(14), decoration:BoxDecoration(color:Colors.white, borderRadius:BorderRadius.circular(14), border:Border.all(color:Colors.grey.shade200), boxShadow:[BoxShadow(color:Colors.black.withOpacity(0.04), blurRadius:6, offset:const Offset(0,2))]), child:Column(crossAxisAlignment:CrossAxisAlignment.start, children:[ Container(padding:const EdgeInsets.all(10), decoration:BoxDecoration(color:color.withOpacity(0.12), borderRadius:BorderRadius.circular(10)), child:Icon(icon, color:color, size:26)), const SizedBox(height:10), Text(label, style:const TextStyle(fontWeight:FontWeight.bold, fontSize:15)), const SizedBox(height:2), Text(sub, style:const TextStyle(fontSize:11, color:Colors.black54)) ])));
   }
