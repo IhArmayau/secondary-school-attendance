@@ -37,6 +37,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Generate Launcher Icons
+        run: flutter pub run flutter_launcher_icons
+
       - name: Build APK Release
         run: flutter build apk --release --android-skip-build-dependency-validation
 
