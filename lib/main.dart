@@ -279,7 +279,15 @@ String remarkFor(int t){ if(t>=70) return 'Excellent'; if(t>=60) return 'Very Go
 String teacherForSubject(String subj){ try{ return schoolTeachers.firstWhere((e)=>e.assignedSubjects.contains(subj)).name; }catch(e){ return "No Teacher Assigned"; } }
 String positionSuffix(int pos){ if(pos==1) return "1st"; if(pos==2) return "2nd"; if(pos==3) return "3rd"; return "${pos}th"; }
 String expiryForStudent(Student s){ return idCardValidTill; }
-int totalForStudent(String adm){ final m=resultScores[adm]??{}; int t=0; m.forEach((k,v){ t+= (v[0] as int) + (v[1] as int); }); return t; }
+int totalForStudent(String adm){ 
+  final m=resultScores[adm]??{}; 
+  int t=0; 
+  m.forEach((k,v){ 
+    final list = v as List;
+    t+= (list[0] as num).toInt() + (list[1] as num).toInt(); 
+  }); 
+  return t; 
+}
 double avgForStudent(String adm){ final m=resultScores[adm]??{}; if(m.isEmpty) return 0; return totalForStudent(adm)/m.length; }
 
 int positionForStudent(Student s){
@@ -333,7 +341,14 @@ pw.Page buildReportSheetPage(Student s, [pw.MemoryImage? logo, pw.MemoryImage? p
       pw.SizedBox(height:8),
       pw.Table(border:pw.TableBorder.all(color:PdfColors.grey400), children:[
         pw.TableRow(children:[pw.Text("Subject"),pw.Text("CA"),pw.Text("Exam"),pw.Text("Total"),pw.Text("Grade"),pw.Text("Remark")]),
-        for(var subj in schoolSubjects) pw.TableRow(children:[pw.Text(subj),pw.Text(scores.containsKey(subj)?"${scores[subj][0]}":"-"),pw.Text(scores.containsKey(subj)?"${scores[subj][1]}":"-"),pw.Text(scores.containsKey(subj)?"${scores[subj][0]+scores[subj][1]}":"No Score"),pw.Text(scores.containsKey(subj)?gradeFor(scores[subj][0]+scores[subj][1]):"-"),pw.Text(scores.containsKey(subj)?remarkFor(scores[subj][0]+scores[subj][1]):"-")]),
+        for(var subj in schoolSubjects) pw.TableRow(children:[
+          pw.Text(subj),
+          pw.Text(scores.containsKey(subj) ? "${scores[subj][0]}" : "-"),
+          pw.Text(scores.containsKey(subj) ? "${scores[subj][1]}" : "-"),
+          pw.Text(scores.containsKey(subj) ? "${scores[subj][0]+scores[subj][1]}" : "No Score"),
+          pw.Text(scores.containsKey(subj) ? gradeFor(scores[subj][0]+scores[subj][1]) : "-"),
+          pw.Text(scores.containsKey(subj) ? remarkFor(scores[subj][0]+scores[subj][1]) : "-"),
+        ]),
       ]),
       pw.SizedBox(height:12),
       pw.Text("Class Teacher's Comment:", style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 11)), pw.SizedBox(height: 2),
@@ -469,7 +484,7 @@ Future<void> saveSchoolDataOffline() async {
         'classTeacherComment': s.classTeacherComment, 'principalComment': s.principalComment
       });
     }
-    await FirebaseFirestore.instance.collection('school_results').doc('term_scores').set(resultScores as Map<String, dynamic>);
+    await FirebaseFirestore.instance.collection('school_results').doc('term_scores').set(Map<String, dynamic>.from(resultScores));
   } catch(e){}
 }
 Future<void> loadSchoolDataOffline() async {
@@ -482,7 +497,7 @@ Future<void> loadSchoolDataOffline() async {
   if(p.getString('idCardStyle')=='horizontal') schoolIdCardStyle=IdCardStyle.horizontal;
   final stu=p.getStringList('schoolStudents');
   if(stu!=null&&stu.isNotEmpty){ schoolStudents=stu.map((e){ final m=jsonDecode(e); return Student(name:m['name'],admissionNo:m['adm'],studentClass:m['cls'],gender:m['gender']??'Male',parentPhone:m['phone']??'',teacherNote:m['note']??'',teacherRemark:m['remark']??'',photoPath:m['photo'],classTeacherComment:m['ctComment']??'',principalComment:m['prComment']??''); }).toList(); }
-  final res=p.getString('resultScores'); if(res!=null&&res.isNotEmpty){ try{ final d=jsonDecode(res) as Map<String,dynamic>; resultScores=d.map((k,v){ final inner=(v as Map<String,dynamic>).map((sk,sv)=>MapEntry(sk,List<int>.from(sv))); return MapEntry(k,inner); }); }catch(e){} }
+  final res=p.getString('resultScores'); if(res!=null&&res.isNotEmpty){ try{ final d=jsonDecode(res) as Map<String,dynamic>; resultScores=d.map((k,v){ final inner=(v as Map<String,dynamic>).map((sk,sv)=>MapEntry(sk,(sv as List).map((e)=>(e as num).toInt()).toList())); return MapEntry(k,inner); }); }catch(e){} }
   try {
     final snapStu = await FirebaseFirestore.instance.collection('school_students').get();
     if (snapStu.docs.isNotEmpty) {
@@ -494,13 +509,13 @@ Future<void> loadSchoolDataOffline() async {
     final snapRes = await FirebaseFirestore.instance.collection('school_results').doc('term_scores').get();
     if (snapRes.exists && snapRes.data() != null) {
       final d = snapRes.data() as Map<String, dynamic>;
-      resultScores = d.map((k,v){ final inner=(v as Map<String,dynamic>).map((sk,sv)=>MapEntry(sk,List<int>.from(sv))); return MapEntry(k,inner); });
+      resultScores = d.map((k,v){ final inner=(v as Map<String,dynamic>).map((sk,sv)=>MapEntry(sk,(sv as List).map((e)=>(e as num).toInt()).toList())); return MapEntry(k,inner); });
     }
   } catch(e){}
 }
 Future<void> saveAttendanceOffline() async { final p=await SharedPreferences.getInstance(); await p.setString('attendanceMap', jsonEncode(attendanceMap)); await p.setStringList('pendingSync', pendingSyncAttendance.map((e)=>jsonEncode(e)).toList()); }
 Future<void> loadAttendanceOffline() async {
-  final p=await SharedPreferences.getInstance(); final a=p.getString('attendanceMap'); if(a!=null&&a.isNotEmpty){ try{ final d=jsonDecode(a) as Map<String,dynamic>; attendanceMap=d.map((k,v)=>MapEntry(k,List<String>.from(v))); }catch(e){} }
+  final p=await SharedPreferences.getInstance(); final a=p.getString('attendanceMap'); if(a!=null&&a.isNotEmpty){ try{ final d=jsonDecode(a) as Map<String,dynamic>; attendanceMap=d.map((k,v)=>MapEntry(k,(v as List).map((e)=>e.toString()).toList())); }catch(e){} }
   final pen=p.getStringList('pendingSync'); if(pen!=null){ pendingSyncAttendance=pen.map((e)=>Map<String,dynamic>.from(jsonDecode(e))).toList(); }
 }
 Future<int> syncAttendanceToFirebase() async {
@@ -727,7 +742,47 @@ class _AttendanceScreenState extends State<AttendanceScreen>{
         Text("Present: ${present.length}/${students.length}", style:const TextStyle(fontWeight:FontWeight.bold)),
         TextButton(onPressed:() async { final f=await exportAttendanceToExcel(dateKey, selectedClass); await Share.shareXFiles([XFile(f.path)]); }, child:const Text("Export Excel")),
       ])),
-      Expanded(child:ListView.builder(itemCount:students.length, itemBuilder:(ctx,i){ final s=students[i]; final isP=present.contains(s.admissionNo); return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:3), color:isP?Colors.green[50]:null, child:ListTile(leading:CircleAvatar(backgroundColor:isP?Colors.green:Colors.grey, backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name), style:const TextStyle(color:Colors.white)) : null), title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text(s.admissionNo), trailing:Switch(value:isP, onChanged:(v) async { setState((){ if(v) { (attendanceMap.putIfAbsent(key, () => []) as List).add(s.admissionNo); } else { (attendanceMap[key] as List?)?.remove(s.admissionNo); } }); await saveAttendanceOffline(); if(v) pendingSyncAttendance.add({'date':dateKey,'class':selectedClass,'adm':s.admissionNo,'status':'Present'}); await saveAttendanceOffline(); })))); })),
+      Expanded(child: ListView.builder(
+        itemCount: students.length,
+        itemBuilder: (ctx, i) {
+          final s = students[i];
+          final isP = present.contains(s.admissionNo);
+          return Card(
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+            color: isP ? Colors.green[50] : null,
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: isP ? Colors.green : Colors.grey,
+                child: Text(getDisplayInitial(s.name), style: const TextStyle(color: Colors.white)),
+              ),
+              title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text(s.admissionNo),
+              trailing: Switch(
+                value: isP,
+                onChanged: (v) async {
+                  setState(() {
+                    if (v) {
+                      var list = attendanceMap[key];
+                      if (list == null) {
+                        attendanceMap[key] = [s.admissionNo];
+                      } else {
+                        list.add(s.admissionNo);
+                      }
+                    } else {
+                      (attendanceMap[key] as List?)?.remove(s.admissionNo);
+                    }
+                  });
+                  await saveAttendanceOffline();
+                  if (v) {
+                    pendingSyncAttendance.add({'date': dateKey, 'class': selectedClass, 'adm': s.admissionNo, 'status': 'Present'});
+                  }
+                  await saveAttendanceOffline();
+                },
+              ),
+            ),
+          );
+        },
+      )),
       Padding(padding:const EdgeInsets.all(12), child:SizedBox(width:double.infinity, child:ElevatedButton(onPressed:() async { final n=await syncAttendanceToFirebase(); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(n==0?"Saved offline":"Synced $n"))); }, child:const Text("SAVE & SYNC")))),
     ]);
   }
