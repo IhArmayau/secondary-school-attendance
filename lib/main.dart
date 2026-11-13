@@ -64,8 +64,8 @@ Future<pw.MemoryImage?> loadStudentPhotoForPdf(String? path) async {
 }
 
 pw.Widget pdfLogoWidget(pw.MemoryImage? logo, double size){
-  if (logo == null) return pw.Container(width: size, height: size, decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, border: pw.Border.all(color: PdfColors.green900)), child: pw.Center(child: pw.Text("FSTC", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green900))));
-  return pw.Container(width: size, height: size, decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, border: pw.Border.all(color: PdfColors.green900)), child: pw.ClipOval(child: pw.Image(logo, width: size, height: size, fit: pw.BoxFit.cover)));
+  if (logo == null) return pw.Container(width: size, height: size, decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, border: pw.Border.all(color: PdfColors.green900)), child: pw.Center(child: pw.Text("FSTC", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900))));
+  return pw.Container(width: size, height: size, decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, border: pw.Border.all(color: PdfColors.green900, width: 1)), child: pw.ClipOval(child: pw.Image(logo, width: size, height: size, fit: pw.BoxFit.cover)));
 }
 
 pw.Widget pdfStudentPhotoWidget(pw.MemoryImage? photo, String name, double size){
@@ -397,77 +397,133 @@ Future<void> shareOneStudentPdf(Student s) async { final file=await makeReportPd
 
 pw.Widget buildIdCardFront(Student s, [pw.MemoryImage? logo, pw.MemoryImage? photo]){
   if(schoolIdCardStyle == IdCardStyle.horizontal){
-    return pw.Container(width: 243, height: 153, padding: const pw.EdgeInsets.all(6), decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
-      child: pw.Column(children:[
-        pw.Row(children:[ pdfLogoWidget(logo, 22), pw.SizedBox(width: 5), pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[ pw.Text("FSTC JALINGO", style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)), pw.Text("STUDENT IDENTITY CARD", style: const pw.TextStyle(fontSize: 5.5, color: PdfColors.grey700)), ]))]),
-        pw.Divider(color: PdfColors.green900, thickness: 1, height: 6),
-        pw.Row(children:[
-          pdfStudentPhotoWidget(photo, s.name, 42),
-          pw.SizedBox(width: 8),
-          pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[
-            pw.Text(s.name, style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
-            pw.SizedBox(height: 2),
-            pw.Text(s.admissionNo, style: const pw.TextStyle(fontSize: 7.5)),
-            pw.SizedBox(height: 2),
-            pw.Text(s.gender, style: const pw.TextStyle(fontSize: 7.5)),
-            pw.SizedBox(height: 2),
-            pw.Text("Valid Till: ${expiryForStudent(s)}", style: const pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
-          ])),
-        ]),
-        pw.Spacer(),
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children:[ pw.Text("Principal Sign: _______", style: const pw.TextStyle(fontSize: 5.5)), pw.Text("FSTC", style: const pw.TextStyle(fontSize: 5.5)) ]),
-      ]),
+    return pw.Container(
+      width: 243, 
+      height: 153, 
+      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8), 
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
+      child: pw.Column(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children:[
+          pw.Row(children:[ pdfLogoWidget(logo, 24), pw.SizedBox(width: 6), pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[ pw.Text("FSTC JALINGO", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)), pw.Text("STUDENT IDENTITY CARD", style: const pw.TextStyle(fontSize: 6, color: PdfColors.grey700)), ]))]),
+          pw.Divider(color: PdfColors.green900, thickness: 1, height: 4),
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children:[
+              pdfStudentPhotoWidget(photo, s.name, 50),
+              pw.SizedBox(width: 12),
+              pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[
+                pw.Text(s.name, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+                pw.SizedBox(height: 3),
+                pw.Text(s.admissionNo, style: const pw.TextStyle(fontSize: 8)),
+                pw.SizedBox(height: 3),
+                pw.Text(s.gender, style: const pw.TextStyle(fontSize: 8)),
+                pw.SizedBox(height: 3),
+                pw.Text("Valid Till: ${expiryForStudent(s)}", style: const pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
+              ])),
+            ],
+          ),
+          pw.Divider(color: PdfColors.grey300, thickness: 0.5, height: 4),
+          pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children:[ pw.Text("Principal Sign: _____________", style: const pw.TextStyle(fontSize: 6.5)), pw.Text("FSTC", style: const pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold)) ]),
+        ],
+      ),
     );
   }
-  return pw.Container(width: 153, height: 243, padding: const pw.EdgeInsets.all(8), decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
-    child: pw.Column(children:[
-      pw.Row(children:[ pdfLogoWidget(logo, 24), pw.SizedBox(width: 4), pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[ pw.Text("FSTC JALINGO", style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)), pw.Text("FEDERAL SCIENCE & TECH", style: const pw.TextStyle(fontSize: 4.5, color: PdfColors.grey700)), ]))]),
-      pw.Divider(color: PdfColors.green900, thickness: 1, height: 5),
-      pw.SizedBox(height: 4),
-      pw.Center(child: pdfStudentPhotoWidget(photo, s.name, 45)),
-      pw.SizedBox(height: 6),
-      pw.Text(s.name, style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
-      pw.SizedBox(height: 2),
-      pw.Text(s.admissionNo, style: const pw.TextStyle(fontSize: 7.5)),
-      pw.SizedBox(height: 2),
-      pw.Text(s.gender, style: const pw.TextStyle(fontSize: 7.5)),
-      pw.SizedBox(height: 2),
-      pw.Text("Valid Till: ${expiryForStudent(s)}", style: const pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
-      pw.Spacer(),
-      pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children:[ pw.Text("Principal Sign: ______", style: const pw.TextStyle(fontSize: 5)), pw.Text("FSTC", style: const pw.TextStyle(fontSize: 5)), ]),
-    ]));
+  return pw.Container(
+    width: 153, 
+    height: 243, 
+    padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 10), 
+    decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
+    child: pw.Column(
+      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+      children:[
+        pw.Row(children:[ pdfLogoWidget(logo, 22), pw.SizedBox(width: 5), pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[ pw.Text("FSTC JALINGO", style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)), pw.Text("FEDERAL SCIENCE & TECH", style: const pw.TextStyle(fontSize: 5, color: PdfColors.grey700)), ]))]),
+        pw.Divider(color: PdfColors.green900, thickness: 1, height: 4),
+        pw.Center(child: pdfStudentPhotoWidget(photo, s.name, 56)),
+        pw.Column(
+          children: [
+            pw.Text(s.name, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
+            pw.SizedBox(height: 3),
+            pw.Text(s.admissionNo, style: const pw.TextStyle(fontSize: 8)),
+            pw.SizedBox(height: 3),
+            pw.Text(s.gender, style: const pw.TextStyle(fontSize: 8)),
+            pw.SizedBox(height: 3),
+            pw.Text("Valid Till: ${expiryForStudent(s)}", style: const pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
+          ],
+        ),
+        pw.Divider(color: PdfColors.grey300, thickness: 0.5, height: 4),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children:[ pw.Text("Sign: _________", style: const pw.TextStyle(fontSize: 6)), pw.Text("FSTC", style: const pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold)), ]),
+      ],
+    ),
+  );
 }
 
 pw.Widget buildIdCardBack(Student s, [pw.MemoryImage? logo]){
   if(schoolIdCardStyle == IdCardStyle.horizontal){
-    return pw.Container(width: 243, height: 153, padding: const pw.EdgeInsets.all(6), decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
-      child: pw.Row(children:[
-        pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[
-          pw.Text("SCAN FOR ATTENDANCE", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
-          pw.SizedBox(height: 2),
-          pw.Text("1. Wear ID at all times.", style: const pw.TextStyle(fontSize: 6)),
-          pw.Text("2. If lost, report to Admin.", style: const pw.TextStyle(fontSize: 6)),
-          pw.Text("3. Card is not transferable.", style: const pw.TextStyle(fontSize: 6)),
-          pw.SizedBox(height: 3),
-          pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
-          pw.Text("FSTC Jalingo", style: const pw.TextStyle(fontSize: 6)),
-        ])),
-        pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: s.admissionNo, width: 60, height: 60),
-      ]));
+    return pw.Container(
+      width: 243, 
+      height: 153, 
+      padding: const pw.EdgeInsets.all(10), 
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: pw.CrossAxisAlignment.center,
+        children:[
+          pw.Expanded(
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start, 
+              mainAxisAlignment: pw.MainAxisAlignment.center,
+              children:[
+                pw.Text("SCAN FOR ATTENDANCE", style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
+                pw.SizedBox(height: 4),
+                pw.Text("1. Wear ID at all times.", style: const pw.TextStyle(fontSize: 6.5)),
+                pw.SizedBox(height: 2),
+                pw.Text("2. If lost, report to Admin.", style: const pw.TextStyle(fontSize: 6.5)),
+                pw.SizedBox(height: 2),
+                pw.Text("3. Card is not transferable.", style: const pw.TextStyle(fontSize: 6.5)),
+                pw.SizedBox(height: 6),
+                pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold, color: PdfColors.grey900)),
+                pw.SizedBox(height: 2),
+                pw.Text("FSTC Jalingo", style: const pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold)),
+              ],
+            ),
+          ),
+          pw.SizedBox(width: 8),
+          pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: s.admissionNo, width: 72, height: 72),
+        ],
+      ),
+    );
   }
-  return pw.Container(width: 153, height: 243, padding: const pw.EdgeInsets.all(8), decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
-    child: pw.Column(children:[
-      pw.Text("SCAN FOR ATTENDANCE", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
-      pw.SizedBox(height: 6),
-      pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: s.admissionNo, width: 65, height: 65),
-      pw.SizedBox(height: 8),
-      pw.Text("1. Wear ID at all times.", style: const pw.TextStyle(fontSize: 5.5)),
-      pw.Text("2. If lost, report to Admin.", style: const pw.TextStyle(fontSize: 5.5)),
-      pw.Text("3. Card is not transferable.", style: const pw.TextStyle(fontSize: 5.5)),
-      pw.Spacer(),
-      pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
-      pw.Text("FSTC Jalingo", style: const pw.TextStyle(fontSize: 6)),
-    ]));
+  return pw.Container(
+    width: 153, 
+    height: 243, 
+    padding: const pw.EdgeInsets.all(10), 
+    decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
+    child: pw.Column(
+      mainAxisAlignment: pw.MainAxisAlignment.center,
+      crossAxisAlignment: pw.CrossAxisAlignment.center,
+      children:[
+        pw.Text("SCAN FOR ATTENDANCE", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
+        pw.SizedBox(height: 8),
+        pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: s.admissionNo, width: 75, height: 75),
+        pw.SizedBox(height: 10),
+        pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text("1. Wear ID at all times.", style: const pw.TextStyle(fontSize: 6)),
+            pw.SizedBox(height: 2),
+            pw.Text("2. If lost, report to Admin.", style: const pw.TextStyle(fontSize: 6)),
+            pw.SizedBox(height: 2),
+            pw.Text("3. Card is not transferable.", style: const pw.TextStyle(fontSize: 6)),
+          ],
+        ),
+        pw.SizedBox(height: 10),
+        pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey900), textAlign: pw.TextAlign.center),
+        pw.SizedBox(height: 2),
+        pw.Text("FSTC Jalingo", style: const pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold)),
+      ],
+    ),
+  );
 }
 
 pw.Page buildIdCardPdfPage(Student s, [pw.MemoryImage? logo, pw.MemoryImage? photo]){ 
