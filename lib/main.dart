@@ -440,7 +440,7 @@ pw.Widget buildIdCardBack(Student s, [pw.MemoryImage? logo]){
         pw.Text("2. If lost, report to Admin", style: const pw.TextStyle(fontSize: 7)),
         pw.Text("3. Not transferable", style: const pw.TextStyle(fontSize: 7)),
         pw.SizedBox(height: 6),
-        pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 7, color: PdfColors.grey750)),
+        pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 7, color: PdfColors.grey700)),
         pw.Text("FSTC Jalingo", style: const pw.TextStyle(fontSize: 7)),
       ])),
       pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: s.admissionNo, width: 70, height: 70),
@@ -1026,7 +1026,29 @@ class _IdCardsScreenState extends State<IdCardsScreen>{
         body: Column(
           children:[
             Padding(padding:const EdgeInsets.all(12), child:Row(children:[ Expanded(child:DropdownButtonFormField<String>(value:filterClass, items:[const DropdownMenuItem(value: 'All', child: Text('All')), ...classes.map((e)=>DropdownMenuItem(value:e, child:Text(e)))].toList(), onChanged:(v)=>setState(()=>filterClass=v!))), const SizedBox(width:8), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), onPressed:() async { await printAllIdCardsInClass(filterClass); }, child:const Text("Print All", style: TextStyle(color: Colors.white))), const SizedBox(width:6), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[800]), onPressed:() async { await shareAllIdCardsPdf(filterClass); }, child:const Text("Share PDF", style: TextStyle(color: Colors.white))) ])),
-            Padding(padding:const EdgeInsets.symmetric(horizontal:12), child:Container(padding:const EdgeInsets.all(10), decoration:BoxDecoration(color:Colors.blue[50], borderRadius:BorderRadius.circular(10)), child:Row(children:[ const Icon(Icons.info, color:Colors.blue, size:18), const SizedBox(width:6), Expanded(child:Text("Emergency on back: $schoolEmergencyNumber • Valid Till: $idCardValidTill", style:const TextStyle(fontSize:11, fontWeight:FontWeight.bold, color: Colors.grey[650])))]))),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: Colors.blue[50], borderRadius: BorderRadius.circular(10)),
+                child: Row(
+                  children: [
+                    const Icon(Icons.info, color: Colors.blue, size: 18),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        "Emergency on back: $schoolEmergencyNumber • Valid Till: $idCardValidTill",
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.grey[700],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
             Expanded(child:ListView.builder(itemCount:list.length, itemBuilder:(ctx,i){ final s=list[i]; return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:4), child:ListTile(leading:CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name)) : null), title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("${s.admissionNo} • ${s.studentClass} • Valid Till $idCardValidTill"), trailing:Row(mainAxisSize:MainAxisSize.min, children:[ IconButton(icon:const Icon(Icons.print, color:Color(0xFF0F5B2E)), onPressed:()=>printOneIdCard(s)), IconButton(icon:const Icon(Icons.share, color:Colors.blue), onPressed:()=>shareOneIdCardPdf(s)) ]))); })),
           ],
         ),
