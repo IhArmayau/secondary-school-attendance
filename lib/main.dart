@@ -406,12 +406,12 @@ pw.Widget buildIdCardFront(Student s, [pw.MemoryImage? logo, pw.MemoryImage? pho
           pw.SizedBox(width: 8),
           pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[
             pw.Text(s.name, style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)),
-            pw.SizedBox(height: 1),
-            pw.Text(s.admissionNo, style: const pw.TextStyle(fontSize: 7)),
-            pw.SizedBox(height: 1),
-            pw.Text("${s.studentClass}  •  ${s.gender}", style: const pw.TextStyle(fontSize: 7)),
-            pw.SizedBox(height: 1),
-            pw.Text("Valid Till: ${expiryForStudent(s)}", style: const pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
+            pw.SizedBox(height: 2),
+            pw.Text(s.admissionNo, style: const pw.TextStyle(fontSize: 7.5)),
+            pw.SizedBox(height: 2),
+            pw.Text(s.gender, style: const pw.TextStyle(fontSize: 7.5)),
+            pw.SizedBox(height: 2),
+            pw.Text("Valid Till: ${expiryForStudent(s)}", style: const pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
           ])),
         ]),
         pw.Spacer(),
@@ -419,41 +419,78 @@ pw.Widget buildIdCardFront(Student s, [pw.MemoryImage? logo, pw.MemoryImage? pho
       ]),
     );
   }
-  return pw.Container(width: 243, height: 153, padding: const pw.EdgeInsets.all(6), decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
+  return pw.Container(width: 153, height: 243, padding: const pw.EdgeInsets.all(8), decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
     child: pw.Column(children:[
-      pw.Row(children:[ pdfLogoWidget(logo, 26), pw.SizedBox(width: 5), pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[ pw.Text("FSTC JALINGO", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)), pw.Text("FEDERAL SCIENCE AND TECHNICAL COLLEGE", style: const pw.TextStyle(fontSize: 5, color: PdfColors.grey700)), ]))]),
-      pw.Divider(color: PdfColors.green900, thickness: 1, height: 6),
-      pw.Row(children:[ pdfStudentPhotoWidget(photo, s.name, 40), pw.SizedBox(width: 8), pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[ pw.Text(s.name, style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold)), pw.SizedBox(height: 1), pw.Text(s.admissionNo, style: const pw.TextStyle(fontSize: 7)), pw.SizedBox(height: 1), pw.Text("${s.studentClass}  •  ${s.gender}", style: const pw.TextStyle(fontSize: 7)), pw.SizedBox(height: 1), pw.Text("Valid Till: ${expiryForStudent(s)}", style: const pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)), ]))]),
+      pw.Row(children:[ pdfLogoWidget(logo, 24), pw.SizedBox(width: 4), pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[ pw.Text("FSTC JALINGO", style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)), pw.Text("FEDERAL SCIENCE & TECH", style: const pw.TextStyle(fontSize: 4.5, color: PdfColors.grey700)), ]))]),
+      pw.Divider(color: PdfColors.green900, thickness: 1, height: 5),
+      pw.SizedBox(height: 4),
+      pw.Center(child: pdfStudentPhotoWidget(photo, s.name, 45)),
+      pw.SizedBox(height: 6),
+      pw.Text(s.name, style: pw.TextStyle(fontSize: 9.5, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
+      pw.SizedBox(height: 2),
+      pw.Text(s.admissionNo, style: const pw.TextStyle(fontSize: 7.5)),
+      pw.SizedBox(height: 2),
+      pw.Text(s.gender, style: const pw.TextStyle(fontSize: 7.5)),
+      pw.SizedBox(height: 2),
+      pw.Text("Valid Till: ${expiryForStudent(s)}", style: const pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
       pw.Spacer(),
-      pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children:[ pw.Text("Principal Sign: ________", style: const pw.TextStyle(fontSize: 5.5)), pw.Text("FSTC", style: const pw.TextStyle(fontSize: 5.5)), ]),
+      pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children:[ pw.Text("Principal Sign: ______", style: const pw.TextStyle(fontSize: 5)), pw.Text("FSTC", style: const pw.TextStyle(fontSize: 5)), ]),
     ]));
 }
 
 pw.Widget buildIdCardBack(Student s, [pw.MemoryImage? logo]){
-  return pw.Container(width: 243, height: 153, padding: const pw.EdgeInsets.all(6), decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
-    child: pw.Row(children:[
-      pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[
-        pw.Text("SCAN FOR ATTENDANCE", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
-        pw.SizedBox(height: 2),
-        pw.Text("1. Wear ID at all times.", style: const pw.TextStyle(fontSize: 6)),
-        pw.Text("2. If lost, report to Admin.", style: const pw.TextStyle(fontSize: 6)),
-        pw.Text("3. Card is not transferable.", style: const pw.TextStyle(fontSize: 6)),
-        pw.SizedBox(height: 3),
-        pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
-        pw.Text("FSTC Jalingo", style: const pw.TextStyle(fontSize: 6)),
-      ])),
-      pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: s.admissionNo, width: 60, height: 60),
+  if(schoolIdCardStyle == IdCardStyle.horizontal){
+    return pw.Container(width: 243, height: 153, padding: const pw.EdgeInsets.all(6), decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
+      child: pw.Row(children:[
+        pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[
+          pw.Text("SCAN FOR ATTENDANCE", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
+          pw.SizedBox(height: 2),
+          pw.Text("1. Wear ID at all times.", style: const pw.TextStyle(fontSize: 6)),
+          pw.Text("2. If lost, report to Admin.", style: const pw.TextStyle(fontSize: 6)),
+          pw.Text("3. Card is not transferable.", style: const pw.TextStyle(fontSize: 6)),
+          pw.SizedBox(height: 3),
+          pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
+          pw.Text("FSTC Jalingo", style: const pw.TextStyle(fontSize: 6)),
+        ])),
+        pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: s.admissionNo, width: 60, height: 60),
+      ]));
+  }
+  return pw.Container(width: 153, height: 243, padding: const pw.EdgeInsets.all(8), decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
+    child: pw.Column(children:[
+      pw.Text("SCAN FOR ATTENDANCE", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
+      pw.SizedBox(height: 6),
+      pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: s.admissionNo, width: 65, height: 65),
+      pw.SizedBox(height: 8),
+      pw.Text("1. Wear ID at all times.", style: const pw.TextStyle(fontSize: 5.5)),
+      pw.Text("2. If lost, report to Admin.", style: const pw.TextStyle(fontSize: 5.5)),
+      pw.Text("3. Card is not transferable.", style: const pw.TextStyle(fontSize: 5.5)),
+      pw.Spacer(),
+      pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
+      pw.Text("FSTC Jalingo", style: const pw.TextStyle(fontSize: 6)),
     ]));
 }
 
 pw.Page buildIdCardPdfPage(Student s, [pw.MemoryImage? logo, pw.MemoryImage? photo]){ 
+  final format = schoolIdCardStyle == IdCardStyle.horizontal
+      ? const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm)
+      : const PdfPageFormat(53.98 * PdfPageFormat.mm, 85.6 * PdfPageFormat.mm);
   return pw.Page(
-    pageFormat: const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm), 
+    pageFormat: format, 
     margin: pw.EdgeInsets.zero, 
     build: (ctx) => buildIdCardFront(s, logo, photo)
   ); 
 }
-pw.Page buildIdCardBackPdfPage(Student s, [pw.MemoryImage? logo]){ return pw.Page(pageFormat: const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm), margin: pw.EdgeInsets.zero, build: (ctx)=> buildIdCardBack(s, logo)); }
+
+pw.Page buildIdCardBackPdfPage(Student s, [pw.MemoryImage? logo]){ 
+  final format = schoolIdCardStyle == IdCardStyle.horizontal
+      ? const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm)
+      : const PdfPageFormat(53.98 * PdfPageFormat.mm, 85.6 * PdfPageFormat.mm);
+  return pw.Page(
+    pageFormat: format, 
+    margin: pw.EdgeInsets.zero, 
+    build: (ctx) => buildIdCardBack(s, logo)
+  ); 
+}
 
 Future<void> printOneIdCard(Student s) async { 
   final logo=await loadLogoForPdf(); 
@@ -461,10 +498,13 @@ Future<void> printOneIdCard(Student s) async {
   final pdf = pw.Document(); 
   pdf.addPage(buildIdCardPdfPage(s, logo, photo)); 
   pdf.addPage(buildIdCardBackPdfPage(s, logo)); 
+  final format = schoolIdCardStyle == IdCardStyle.horizontal
+      ? const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm)
+      : const PdfPageFormat(53.98 * PdfPageFormat.mm, 85.6 * PdfPageFormat.mm);
   await Printing.layoutPdf(
     onLayout: (f) async => pdf.save(), 
     name: "ID_${s.name}",
-    format: const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm),
+    format: format,
     dynamicLayout: false,
   ); 
 }
@@ -486,10 +526,13 @@ Future<void> printAllIdCardsInClass(String cls) async {
   final logo=await loadLogoForPdf();
   final pdf = pw.Document(); final students = schoolStudents.where((s)=> cls=='All' ? true : s.studentClass==cls).toList();
   for(var st in students){ final photo = await loadStudentPhotoForPdf(st.photoPath); pdf.addPage(buildIdCardPdfPage(st, logo, photo)); pdf.addPage(buildIdCardBackPdfPage(st, logo)); }
+  final format = schoolIdCardStyle == IdCardStyle.horizontal
+      ? const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm)
+      : const PdfPageFormat(53.98 * PdfPageFormat.mm, 85.6 * PdfPageFormat.mm);
   await Printing.layoutPdf(
     onLayout: (f) async => pdf.save(), 
     name: "ID_Cards_$cls",
-    format: const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm),
+    format: format,
     dynamicLayout: false,
   );
 }
@@ -746,7 +789,6 @@ class _DashboardHomeState extends State<DashboardHome>{
     final totalTeachers = schoolTeachers.length;
     final todayPresent = schoolStudents.where((s){ final k="${todayKey()}_${s.studentClass}"; return (attendanceMap[k]??[]).contains(s.admissionNo); }).length;
     
-    // Format teacher name with "Mr." / proper title prefix if not already present, or default username/name
     String rawName = isAdminLoggedIn ? (currentAdminName ?? 'Admin') : (currentTeacher?.name ?? 'Teacher');
     String formattedWelcomeName = isAdminLoggedIn 
         ? rawName 
@@ -1153,14 +1195,14 @@ class _AdminScreenState extends State<AdminScreen>{
           }),
           const Divider(),
           const Padding(padding:EdgeInsets.all(16), child:Text("Classes", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
-          for(var cl in schoolClasses) ListTile(leading:const Icon(Icons.class_, color:Colors.blue), title:Text(cl, style:const TextStyle(fontWeight:FontWeight.bold)), trailing:IconButton(icon:const Icon(Icons.delete, color:Colors.red), onPressed:() async { setState(()=> schoolClasses.remove(cl)); await saveSchoolDataOffline(); })),
+          for(var cl in List.from(schoolClasses)) ListTile(leading:const Icon(Icons.class_, color:Colors.blue), title:Text(cl, style:const TextStyle(fontWeight:FontWeight.bold)), trailing:IconButton(icon:const Icon(Icons.delete, color:Colors.red), onPressed:() async { setState(()=> schoolClasses.remove(cl)); await saveSchoolDataOffline(); })),
           Padding(padding:const EdgeInsets.symmetric(horizontal:16), child:SizedBox(width:double.infinity, child:OutlinedButton.icon(icon:const Icon(Icons.add), label:const Text("ADD NEW CLASS"), onPressed:() async {
             final c = TextEditingController(); final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Add New Class"), content:TextField(controller:c, textCapitalization:TextCapitalization.characters, decoration:const InputDecoration(labelText:"e.g SS3B / JSS1A")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
             if(ok==true && c.text.trim().isNotEmpty){ final v=c.text.trim().toUpperCase(); if(!schoolClasses.contains(v)){ setState(()=> schoolClasses.add(v)); await saveSchoolDataOffline(); } }
           }))),
           const SizedBox(height:16),
           const Padding(padding:EdgeInsets.all(16), child:Text("Subjects", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
-          for(var sb in schoolSubjects) ListTile(leading:const Icon(Icons.book, color:Colors.purple), title:Text(sb, style:const TextStyle(fontWeight:FontWeight.bold)), trailing:IconButton(icon:const Icon(Icons.delete, color:Colors.red), onPressed:() async { setState(()=> schoolSubjects.remove(sb)); await saveSchoolDataOffline(); })),
+          for(var sb in List.from(schoolSubjects)) ListTile(leading:const Icon(Icons.book, color:Colors.purple), title:Text(sb, style:const TextStyle(fontWeight:FontWeight.bold)), trailing:IconButton(icon:const Icon(Icons.delete, color:Colors.red), onPressed:() async { setState(()=> schoolSubjects.remove(sb)); await saveSchoolDataOffline(); })),
           Padding(padding:const EdgeInsets.symmetric(horizontal:16), child:SizedBox(width:double.infinity, child:OutlinedButton.icon(icon:const Icon(Icons.add), label:const Text("ADD NEW SUBJECT"), onPressed:() async {
             final c = TextEditingController(); final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Add New Subject"), content:TextField(controller:c, textCapitalization:TextCapitalization.words, decoration:const InputDecoration(labelText:"e.g Further Maths")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
             if(ok==true && c.text.trim().isNotEmpty){ final v=c.text.trim(); if(!schoolSubjects.contains(v)){ setState(()=> schoolSubjects.add(v)); await saveSchoolDataOffline(); } }
@@ -1215,7 +1257,7 @@ class _AdminScreenState extends State<AdminScreen>{
           ),
           const Divider(),
           const Padding(padding:EdgeInsets.all(16), child:Text("Teachers", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
-          for(var t in schoolTeachers) ListTile(
+          for(var t in List.from(schoolTeachers)) ListTile(
             leading: CircleAvatar(child: Text(getDisplayInitial(t.name))),
             title: Text(t.name, style: const TextStyle(fontWeight: FontWeight.bold)),
             subtitle: Text("${t.username} • ${t.assignedClasses.join(', ')} • ${t.assignedSubjects.join(', ')}${t.isClassTeacher ? ' • Class Teacher' : ''}"),
@@ -1223,7 +1265,7 @@ class _AdminScreenState extends State<AdminScreen>{
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(icon: const Icon(Icons.edit, color: Colors.blue), onPressed: () => _editTeacher(t)),
-                IconButton(icon: const Icon(Icons.delete, color: Colors.red), onPressed: () async {
+                IconButton(icon: const Icon(Icons.delete, color: Colors.red), onPressed:() async {
                   setState(() => schoolTeachers.remove(t));
                   await saveTeachersOffline();
                 }),
