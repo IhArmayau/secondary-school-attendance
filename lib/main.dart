@@ -1,4 +1,4 @@
-// ===== COMPLETE UPDATED CODE - FSTC JALINGO PORTAL =====
+// ===== COMPLETE FINAL UPDATED CODE - FSTC JALINGO PORTAL =====
 import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -112,7 +112,6 @@ bool isAdminLoggedIn = false;
 bool get isPrincipalLoggedIn => isAdminLoggedIn && (currentAdminName ?? '').toLowerCase().contains('principal');
 bool get isAdminViewOnlyForComments => isAdminLoggedIn && !isPrincipalLoggedIn;
 
-// Helper to save/cache admin & principal accounts locally on the device for full offline login support
 Future<void> cacheAdminOffline(String username, String password, String name, String? docId) async {
   final p = await SharedPreferences.getInstance();
   final raw = p.getString('offline_admins_map') ?? '{}';
@@ -129,7 +128,6 @@ Future<bool> checkAdminLogin(String username, String password) async {
   final u = username.trim().toUpperCase();
   final p = password.trim();
 
-  // 1. Try Firebase first (when online)
   try {
     final snap = await FirebaseFirestore.instance.collection('school_admins').where('username', isEqualTo: u).get();
     if (snap.docs.isNotEmpty) {
@@ -144,11 +142,8 @@ Future<bool> checkAdminLogin(String username, String password) async {
         return false;
       }
     }
-  } catch (e) {
-    // Offline or network error — proceed to local offline check below
-  }
+  } catch (e) {}
 
-  // 2. Check locally cached Admin & Principal accounts (when offline)
   final prefs = await SharedPreferences.getInstance();
   final raw = prefs.getString('offline_admins_map');
   if (raw != null) {
@@ -165,7 +160,6 @@ Future<bool> checkAdminLogin(String username, String password) async {
     }
   }
 
-  // 3. Fallback default admin (only if no cached account exists yet)
   if (u == defaultAdminUser && p == defaultAdminPass) {
     currentAdminName = 'College Admin (Offline)';
     currentAdminUsername = u;
@@ -267,7 +261,6 @@ List<Student> schoolStudents = [
   Student(name:'Musa Ibrahim', admissionNo:'FSTC/JAL/026', studentClass:'SS1A', gender:'Male', parentPhone:'08031111111'),
 ];
 
-// Bracket-free global declarations - immune to chat stripping
 Map resultScores = {};
 Map attendanceMap = {};
 List pendingSyncAttendance = [];
@@ -279,8 +272,10 @@ String remarkFor(int t){ if(t>=70) return 'Excellent'; if(t>=60) return 'Very Go
 String teacherForSubject(String subj){ try{ return schoolTeachers.firstWhere((e)=>e.assignedSubjects.contains(subj)).name; }catch(e){ return "No Teacher Assigned"; } }
 String positionSuffix(int pos){ if(pos==1) return "1st"; if(pos==2) return "2nd"; if(pos==3) return "3rd"; return "${pos}th"; }
 String expiryForStudent(Student s){ return idCardValidTill; }
+
 int totalForStudent(String adm){ 
   final m=resultScores[adm]??{}; 
+  if(m.isEmpty) return 0;
   int t=0; 
   m.forEach((k,v){ 
     final list = v as List;
@@ -288,6 +283,7 @@ int totalForStudent(String adm){
   }); 
   return t; 
 }
+
 double avgForStudent(String adm){ final m=resultScores[adm]??{}; if(m.isEmpty) return 0; return totalForStudent(adm)/m.length; }
 
 int positionForStudent(Student s){
@@ -297,12 +293,17 @@ int positionForStudent(Student s){
   ranked.sort((a,b)=>(b['total'] as int).compareTo(a['total'] as int));
   return ranked.indexWhere((e)=>(e['student'] as Student).admissionNo==s.admissionNo)+1;
 }
+
 int totalInClass(String cls)=>schoolStudents.where((s)=>s.studentClass==cls).length;
 String formatPhoneForWhatsApp(String raw){ String p=raw.replaceAll(RegExp(r'[^0-9]'),''); if(p.startsWith('0')) p='234'+p.substring(1); if(p.startsWith('+234')) p=p.substring(1); return p; }
 
 String whatsappMessageForStudent(Student s){
-  final total=totalForStudent(s.admissionNo); final avg=avgForStudent(s.admissionNo).toStringAsFixed(1); final pos=positionSuffix(positionForStudent(s)); final count=totalInClass(s.studentClass);
-  return "Hello, this is FSTC Jalingo.\n\nReport Sheet for ${s.name} (${s.studentClass})\n$currentTerm - $currentSession\n\nTotal: $total | Average: $avg | Position: $pos out of $count\n\nClass Teacher Comment: ${s.classTeacherComment}\nPrincipal Comment: ${s.principalComment}\n\nPlease sign and return. Thank you.\nFSTC Jalingo";
+  final scores = resultScores[s.admissionNo] ?? {};
+  final hasScores = scores.isNotEmpty;
+  final total = hasScores ? totalForStudent(s.admissionNo).toString() : '-';
+  final avg = hasScores ? avgForStudent(s.admissionNo).toStringAsFixed(1) : '-';
+  final pos = hasScores ? "${positionSuffix(positionForStudent(s))} out of ${totalInClass(s.studentClass)}" : '-';
+  return "Hello, this is FSTC Jalingo.\n\nReport Sheet for ${s.name} (${s.studentClass})\n$currentTerm - $currentSession\n\nTotal: $total | Average: $avg | Position: $pos\n\nClass Teacher Comment: ${s.classTeacherComment}\nPrincipal Comment: ${s.principalComment}\n\nPlease sign and return. Thank you.\nFSTC Jalingo";
 }
 
 Future<void> openWhatsAppForStudent(Student s, BuildContext context) async {
@@ -323,12 +324,18 @@ Future<void> openWhatsAppForStudent(Student s, BuildContext context) async {
 }
 
 pw.Page buildReportSheetPage(Student s, [pw.MemoryImage? logo, pw.MemoryImage? photo]){
-  final scores=resultScores[s.admissionNo]??{}; final total=totalForStudent(s.admissionNo); final avg=avgForStudent(s.admissionNo); final pos=positionForStudent(s); final totalStudents=totalInClass(s.studentClass);
+  final scores=resultScores[s.admissionNo]??{}; 
+  final total=totalForStudent(s.admissionNo); 
+  final hasScores = scores.isNotEmpty;
+  final avg=hasScores ? avgForStudent(s.admissionNo) : 0.0; 
+  final pos=hasScores ? positionForStudent(s) : 0; 
+  final totalStudents=totalInClass(s.studentClass);
+
   return pw.Page(pageFormat:PdfPageFormat.a4, margin:const pw.EdgeInsets.all(20), build:(context){
     return pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start, children:[
       pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
         pdfLogoWidget(logo, 55),
-        pdfStudentPhotoWidget(photo, s.name, 55),
+        pw.Container(width: 55, height: 55, decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, border: pw.Border.all(color: PdfColors.green900, width: 1.5)), child: pw.Center(child: pw.Text(getDisplayInitial(s.name), style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)))),
       ]),
       pw.SizedBox(height: 6),
       pw.Center(child:pw.Text(schoolNameCaps, style:pw.TextStyle(fontSize:15,fontWeight:pw.FontWeight.bold,color:PdfColors.green900))),
@@ -337,17 +344,20 @@ pw.Page buildReportSheetPage(Student s, [pw.MemoryImage? logo, pw.MemoryImage? p
       pw.Center(child:pw.Text("$currentTerm REPORT SHEET - $currentSession", style:pw.TextStyle(fontSize:13,fontWeight:pw.FontWeight.bold))),
       pw.SizedBox(height:10),
       pw.Text("Name: ${s.name}"), pw.Text("Admission No: ${s.admissionNo}"), pw.Text("Class: ${s.studentClass}"), pw.Text("Gender: ${s.gender}"), pw.Text("No. in Class: $totalStudents"),
-      pw.SizedBox(height:8), pw.Text("Total: $total"), pw.Text("Average: ${avg.toStringAsFixed(1)}"), pw.Text("Position: ${positionSuffix(pos)} / $totalStudents"),
+      pw.SizedBox(height:8), 
+      pw.Text("Total: ${hasScores ? total.toString() : '-'}"), 
+      pw.Text("Average: ${hasScores ? avg.toStringAsFixed(1) : '-'}"), 
+      pw.Text("Position: ${hasScores ? '${positionSuffix(pos)} / $totalStudents' : '-'}"),
       pw.SizedBox(height:8),
       pw.Table(border:pw.TableBorder.all(color:PdfColors.grey400), children:[
         pw.TableRow(children:[pw.Text("Subject"),pw.Text("CA"),pw.Text("Exam"),pw.Text("Total"),pw.Text("Grade"),pw.Text("Remark")]),
         for(var subj in schoolSubjects) pw.TableRow(children:[
           pw.Text(subj),
-          pw.Text(scores.containsKey(subj) ? "${scores[subj][0]}" : "-"),
-          pw.Text(scores.containsKey(subj) ? "${scores[subj][1]}" : "-"),
-          pw.Text(scores.containsKey(subj) ? "${scores[subj][0]+scores[subj][1]}" : "No Score"),
-          pw.Text(scores.containsKey(subj) ? gradeFor(scores[subj][0]+scores[subj][1]) : "-"),
-          pw.Text(scores.containsKey(subj) ? remarkFor(scores[subj][0]+scores[subj][1]) : "-"),
+          pw.Text(scores.containsKey(subj) ? "${(scores[subj] as List)[0]}" : "No Score"),
+          pw.Text(scores.containsKey(subj) ? "${(scores[subj] as List)[1]}" : "No Score"),
+          pw.Text(scores.containsKey(subj) ? "${(scores[subj] as List)[0] + (scores[subj] as List)[1]}" : "-"),
+          pw.Text(scores.containsKey(subj) ? gradeFor((scores[subj] as List)[0] + (scores[subj] as List)[1]) : "-"),
+          pw.Text(scores.containsKey(subj) ? remarkFor((scores[subj] as List)[0] + (scores[subj] as List)[1]) : "-"),
         ]),
       ]),
       pw.SizedBox(height:12),
@@ -375,10 +385,13 @@ Future<void> shareAllReportsToParents(String cls, BuildContext context) async {
   final students=schoolStudents.where((s)=>s.studentClass==cls).toList();
   for(var s in students){ if(s.parentPhone.isEmpty) continue; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("Now sending: ${s.name}"))); await shareReportToParentWhatsApp(s); await Future.delayed(const Duration(seconds:1)); }
 }
+
 Widget scoreText(List? existing){
-  if(existing==null) return const Text("NO SCORE YET", style:TextStyle(fontWeight:FontWeight.bold,color:Colors.red,fontSize:12));
-  final total=existing[0]+existing[1]; return Text("$total - ${gradeFor(total)}", style:const TextStyle(fontWeight:FontWeight.bold));
+  if(existing==null) return const Text("-", style:TextStyle(fontWeight:FontWeight.bold,color:Colors.red,fontSize:12));
+  final total= (existing[0] as num).toInt() + (existing[1] as num).toInt(); 
+  return Text("$total - ${gradeFor(total)}", style:const TextStyle(fontWeight:FontWeight.bold));
 }
+
 Future<void> printOneStudentReport(Student s) async { final logo=await loadLogoForPdf(); final photo = await loadStudentPhotoForPdf(s.photoPath); final pdf=pw.Document(); pdf.addPage(buildReportSheetPage(s, logo, photo)); await Printing.layoutPdf(onLayout:(format) async=>pdf.save()); }
 Future<void> printAllStudentsInClass(String cls) async {
   final logo=await loadLogoForPdf();
@@ -398,8 +411,8 @@ pw.Widget buildIdCardFront(Student s, [pw.MemoryImage? logo, pw.MemoryImage? pho
           pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[
             pw.Text(s.name, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
             pw.Text(s.admissionNo, style: const pw.TextStyle(fontSize: 7)),
-            pw.Text("Class: ${s.studentClass} • ${s.gender}", style: const pw.TextStyle(fontSize: 7)),
-            pw.Text("Valid Till: ${expiryForStudent(s)}", style: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold, color: PdfColors.red900)),
+            pw.Text("Class: ${s.studentClass} | ${s.gender}", style: const pw.TextStyle(fontSize: 7)),
+            pw.Text("Valid Till: ${expiryForStudent(s)}", style: const pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold, color: PdfColors.red900)),
           ])),
         ]),
         pw.Spacer(),
@@ -427,17 +440,43 @@ pw.Widget buildIdCardBack(Student s, [pw.MemoryImage? logo]){
         pw.Text("2. If lost, report to Admin", style: const pw.TextStyle(fontSize: 7)),
         pw.Text("3. Not transferable", style: const pw.TextStyle(fontSize: 7)),
         pw.SizedBox(height: 6),
-        pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 7)),
+        pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 7, color: PdfColors.grey750)),
         pw.Text("FSTC Jalingo", style: const pw.TextStyle(fontSize: 7)),
       ])),
       pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: s.admissionNo, width: 70, height: 70),
     ]));
 }
 
-pw.Page buildIdCardPdfPage(Student s, [pw.MemoryImage? logo, pw.MemoryImage? photo]){ return pw.Page(pageFormat: const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm), margin: pw.EdgeInsets.zero, build: (ctx)=> buildIdCardFront(s, logo, photo)); }
+pw.Page buildIdCardPdfPage(Student s, [pw.MemoryImage? logo, pw.MemoryImage? photo]){ 
+  return pw.Page(
+    pageFormat: const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm), 
+    margin: pw.EdgeInsets.zero, 
+    build: (ctx) => buildIdCardFront(s, logo, photo)
+  ); 
+}
 pw.Page buildIdCardBackPdfPage(Student s, [pw.MemoryImage? logo]){ return pw.Page(pageFormat: const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm), margin: pw.EdgeInsets.zero, build: (ctx)=> buildIdCardBack(s, logo)); }
-Future<void> printOneIdCard(Student s) async { final logo=await loadLogoForPdf(); final photo = await loadStudentPhotoForPdf(s.photoPath); final pdf = pw.Document(); pdf.addPage(buildIdCardPdfPage(s, logo, photo)); pdf.addPage(buildIdCardBackPdfPage(s, logo)); await Printing.layoutPdf(onLayout: (f) async => pdf.save(), name: "ID_${s.name}"); }
-Future<void> shareOneIdCardPdf(Student s) async { final logo=await loadLogoForPdf(); final photo = await loadStudentPhotoForPdf(s.photoPath); final pdf = pw.Document(); pdf.addPage(buildIdCardPdfPage(s, logo, photo)); pdf.addPage(buildIdCardBackPdfPage(s, logo)); final bytes = await pdf.save(); final dir = await getTemporaryDirectory(); final f = File('${dir.path}/ID_${s.name.replaceAll(' ','_')}.pdf'); await f.writeAsBytes(bytes); await Share.shareXFiles([XFile(f.path)], text: "ID Card - ${s.name} - ${s.admissionNo}"); }
+
+Future<void> printOneIdCard(Student s) async { 
+  final logo=await loadLogoForPdf(); 
+  final photo = await loadStudentPhotoForPdf(s.photoPath); 
+  final pdf = pw.Document(); 
+  pdf.addPage(buildIdCardPdfPage(s, logo, photo)); 
+  pdf.addPage(buildIdCardBackPdfPage(s, logo)); 
+  await Printing.layoutPdf(onLayout: (f) async => pdf.save(), name: "ID_${s.name}"); 
+}
+
+Future<void> shareOneIdCardPdf(Student s) async { 
+  final logo=await loadLogoForPdf(); 
+  final photo = await loadStudentPhotoForPdf(s.photoPath); 
+  final pdf = pw.Document(); 
+  pdf.addPage(buildIdCardPdfPage(s, logo, photo)); 
+  pdf.addPage(buildIdCardBackPdfPage(s, logo)); 
+  final bytes = await pdf.save(); 
+  final dir = await getTemporaryDirectory(); 
+  final f = File('${dir.path}/ID_${s.name.replaceAll(' ','_')}.pdf'); 
+  await f.writeAsBytes(bytes); 
+  await Share.shareXFiles([XFile(f.path)], text: "ID Card - ${s.name} - ${s.admissionNo}"); 
+}
 
 Future<void> printAllIdCardsInClass(String cls) async {
   final logo=await loadLogoForPdf();
@@ -445,6 +484,7 @@ Future<void> printAllIdCardsInClass(String cls) async {
   for(var st in students){ final photo = await loadStudentPhotoForPdf(st.photoPath); pdf.addPage(buildIdCardPdfPage(st, logo, photo)); pdf.addPage(buildIdCardBackPdfPage(st, logo)); }
   await Printing.layoutPdf(onLayout: (f) async => pdf.save(), name: "ID_Cards_$cls");
 }
+
 Future<void> shareAllIdCardsPdf(String cls) async {
   final logo=await loadLogoForPdf();
   final pdf = pw.Document(); final students = schoolStudents.where((s)=> cls=='All' ? true : s.studentClass==cls).toList();
@@ -456,9 +496,21 @@ Future<File> exportResultsToExcel(String cls) async {
   var excel=Excel.createExcel(); Sheet sheet=excel['Results $cls'];
   sheet.appendRow([TextCellValue('Name'),TextCellValue('Admission'),TextCellValue('Class'),TextCellValue('Total'),TextCellValue('Average'),TextCellValue('Position')]);
   final students=schoolStudents.where((s)=>s.studentClass==cls).toList();
-  for(var s in students){ sheet.appendRow([TextCellValue(s.name),TextCellValue(s.admissionNo),TextCellValue(s.studentClass),IntCellValue(totalForStudent(s.admissionNo)),DoubleCellValue(avgForStudent(s.admissionNo)),TextCellValue(positionSuffix(positionForStudent(s)))]); }
+  for(var s in students){ 
+    final scores = resultScores[s.admissionNo] ?? {};
+    final hasScores = scores.isNotEmpty;
+    sheet.appendRow([
+      TextCellValue(s.name),
+      TextCellValue(s.admissionNo),
+      TextCellValue(s.studentClass),
+      hasScores ? IntCellValue(totalForStudent(s.admissionNo)) : TextCellValue('-'),
+      hasScores ? DoubleCellValue(avgForStudent(s.admissionNo)) : TextCellValue('-'),
+      hasScores ? TextCellValue(positionSuffix(positionForStudent(s))) : TextCellValue('-')
+    ]); 
+  }
   final dir=await getTemporaryDirectory(); final f=File('${dir.path}/Results_$cls.xlsx'); await f.writeAsBytes(excel.encode()!); return f;
 }
+
 Future<File> exportAttendanceToExcel(String dateKey, String cls) async {
   var excel=Excel.createExcel(); Sheet sheet=excel['Attendance'];
   sheet.appendRow([TextCellValue('Date'),TextCellValue('Class'),TextCellValue('Name'),TextCellValue('Admission'),TextCellValue('Status')]);
@@ -487,6 +539,7 @@ Future<void> saveSchoolDataOffline() async {
     await FirebaseFirestore.instance.collection('school_results').doc('term_scores').set(Map<String, dynamic>.from(resultScores));
   } catch(e){}
 }
+
 Future<void> loadSchoolDataOffline() async {
   final p=await SharedPreferences.getInstance();
   final c=p.getStringList('schoolClasses'); if(c!=null&&c.isNotEmpty) schoolClasses=c;
@@ -513,15 +566,19 @@ Future<void> loadSchoolDataOffline() async {
     }
   } catch(e){}
 }
+
 Future<void> saveAttendanceOffline() async { final p=await SharedPreferences.getInstance(); await p.setString('attendanceMap', jsonEncode(attendanceMap)); await p.setStringList('pendingSync', pendingSyncAttendance.map((e)=>jsonEncode(e)).toList()); }
+
 Future<void> loadAttendanceOffline() async {
   final p=await SharedPreferences.getInstance(); final a=p.getString('attendanceMap'); if(a!=null&&a.isNotEmpty){ try{ final d=jsonDecode(a) as Map<String,dynamic>; attendanceMap=d.map((k,v)=>MapEntry(k,(v as List).map((e)=>e.toString()).toList())); }catch(e){} }
   final pen=p.getStringList('pendingSync'); if(pen!=null){ pendingSyncAttendance=pen.map((e)=>Map<String,dynamic>.from(jsonDecode(e))).toList(); }
 }
+
 Future<int> syncAttendanceToFirebase() async {
   if(pendingSyncAttendance.isEmpty) return 0; int synced=0;
   try{ for(var item in List.from(pendingSyncAttendance)){ final docId="${item['date']}_${item['class']}_${item['adm']}".replaceAll('/','-'); await FirebaseFirestore.instance.collection('school_attendance').doc(docId).set({...item,'timestamp':FieldValue.serverTimestamp()}); pendingSyncAttendance.remove(item); synced++; } await saveAttendanceOffline(); }catch(e){} return synced;
 }
+
 Future<void> loadAttendanceFromFirebase(String dateKey, String cls) async {
   try{ final snap=await FirebaseFirestore.instance.collection('school_attendance').where('date',isEqualTo:dateKey).where('class',isEqualTo:cls).get(); final key="${dateKey}_$cls"; attendanceMap[key]=snap.docs.map((d)=>d.data()['adm'] as String).toList(); await saveAttendanceOffline(); }catch(e){}
 }
@@ -530,36 +587,103 @@ class SchoolApp extends StatelessWidget { const SchoolApp({super.key}); @overrid
 
 class LoginScreen extends StatefulWidget { const LoginScreen({super.key}); @override State<LoginScreen> createState()=>_LoginScreenState(); }
 class _LoginScreenState extends State<LoginScreen>{
-  final uC=TextEditingController(); final pC=TextEditingController(); bool loading=false; String? err;
-  @override Widget build(BuildContext context){ return Scaffold(backgroundColor:Colors.green[900], body:SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.all(24), child:Column(children:[
-    const SizedBox(height:30),
-    ClipOval(child:Image.asset(appLogo, width:110, height:110, fit:BoxFit.cover, errorBuilder:(c,e,s)=>Container(width:110,height:110,decoration:const BoxDecoration(shape:BoxShape.circle,color:Colors.white),child:const Center(child:Text("FSTC",style:TextStyle(fontSize:22,fontWeight:FontWeight.bold,color:Colors.green)))))),
-    const SizedBox(height:16),
-    const Text("FEDERAL SCIENCE AND\nTECHNICAL COLLEGE", textAlign:TextAlign.center, style:TextStyle(color:Colors.white,fontSize:20,fontWeight:FontWeight.bold)),
-    const Text("JALINGO", style:TextStyle(color:Colors.amber,fontSize:18,fontWeight:FontWeight.bold)),
-    const SizedBox(height:6),
-    const Text("Attendance • Results • ID Cards • Reports", style:TextStyle(color:Colors.white70,fontSize:12)),
-    const SizedBox(height:24),
-    Container(padding:const EdgeInsets.all(20), decoration:BoxDecoration(color:Colors.white, borderRadius:BorderRadius.circular(16)), child:Column(children:[
-      const Text("Login", style:TextStyle(fontSize:20,fontWeight:FontWeight.bold)),
-      const SizedBox(height:16),
-      TextField(controller:uC, textCapitalization:TextCapitalization.characters, decoration:InputDecoration(labelText:"Username", prefixIcon:const Icon(Icons.person), border:OutlineInputBorder(borderRadius:BorderRadius.circular(10)))),
-      const SizedBox(height:12),
-      TextField(controller:pC, obscureText:true, decoration:InputDecoration(labelText:"Password", prefixIcon:const Icon(Icons.lock), border:OutlineInputBorder(borderRadius:BorderRadius.circular(10)))),
-      if(err!=null) Padding(padding:const EdgeInsets.only(top:10), child:Text(err!, style:const TextStyle(color:Colors.red,fontWeight:FontWeight.bold))),
-      const SizedBox(height:16),
-      SizedBox(width:double.infinity, child:ElevatedButton(style:ElevatedButton.styleFrom(backgroundColor:Colors.green[800], padding:const EdgeInsets.symmetric(vertical:14)), onPressed:loading?null:() async {
-        setState(()=>loading=true); final u=uC.text.trim(); final p=pC.text.trim();
-        if(await checkAdminLogin(u,p)){ isAdminLoggedIn=true; currentTeacher=null; setState(()=>loading=false); if(!mounted) return; Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const HomeDashboard())); return; }
-        try{ final found=schoolTeachers.firstWhere((t)=>t.username==u.toUpperCase() && t.password==p); currentTeacher=found; isAdminLoggedIn=false; setState(()=>loading=false); if(!mounted) return; Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const HomeDashboard())); return; }catch(e){}
-        setState((){ loading=false; err="Wrong username or password. Try ADMIN / admin1234"; });
-      }, child:loading?const SizedBox(width:20,height:20,child:CircularProgressIndicator(color:Colors.white,strokeWidth:2)):const Text("LOGIN", style:TextStyle(fontSize:16,fontWeight:FontWeight.bold)))),
-      const SizedBox(height:10),
-      const Text("Admin: ADMIN / admin1234", style:TextStyle(fontSize:11,color:Colors.black54)),
-      const Text("Teacher: HABIBU / 1234  •  MUSA / 1234", style:TextStyle(fontSize:11,color:Colors.black54)),
-      const Text("Principal: Create in Admin → Settings", style:TextStyle(fontSize:11,color:Colors.black54)),
-    ])),
-  ])))); }
+  final uC=TextEditingController(); final pC=TextEditingController(); bool loading=false; bool _obscurePassword=true; String? err;
+  @override Widget build(BuildContext context){ 
+    return Scaffold(
+      backgroundColor: const Color(0xFF0F5B2E), 
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24), 
+          child: Column(
+            children:[
+              const SizedBox(height:30),
+              ClipOval(
+                child: Image.asset(
+                  appLogo, 
+                  width:110, 
+                  height:110, 
+                  fit:BoxFit.cover, 
+                  errorBuilder:(c,e,s)=>Container(
+                    width:110,
+                    height:110,
+                    decoration:const BoxDecoration(shape:BoxShape.circle,color:Colors.white),
+                    child:const Center(
+                      child:Text("FSTC",style:TextStyle(fontSize:22,fontWeight:FontWeight.bold,color:Color(0xFF0F5B2E)))
+                    )
+                  )
+                )
+              ),
+              const SizedBox(height:16),
+              const Text("FEDERAL SCIENCE AND\nTECHNICAL COLLEGE", textAlign:TextAlign.center, style:TextStyle(color:Colors.white,fontSize:20,fontWeight:FontWeight.bold)),
+              const Text("JALINGO", style:TextStyle(color:Color(0xFFFFC107),fontSize:18,fontWeight:FontWeight.bold)),
+              const SizedBox(height:6),
+              const Text("Attendance • Results • ID Cards • Reports", style:TextStyle(color:Colors.white70,fontSize:12)),
+              const SizedBox(height:24),
+              Container(
+                padding:const EdgeInsets.all(20), 
+                decoration:BoxDecoration(color:Colors.white, borderRadius:BorderRadius.circular(16)), 
+                child:Column(
+                  children:[
+                    const Text("Login", style:TextStyle(fontSize:20,fontWeight:FontWeight.bold)),
+                    const SizedBox(height:16),
+                    TextField(controller:uC, textCapitalization:TextCapitalization.characters, decoration:InputDecoration(labelText:"Username", prefixIcon:const Icon(Icons.person), border:OutlineInputBorder(borderRadius:BorderRadius.circular(10)))),
+                    const SizedBox(height:12),
+                    TextField(
+                      controller:pC, 
+                      obscureText:_obscurePassword, 
+                      decoration:InputDecoration(
+                        labelText:"Password", 
+                        prefixIcon:const Icon(Icons.lock), 
+                        suffixIcon:IconButton(
+                          icon:Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility, color:Colors.grey),
+                          onPressed:()=>setState(()=>_obscurePassword=!_obscurePassword),
+                        ),
+                        border:OutlineInputBorder(borderRadius:BorderRadius.circular(10))
+                      )
+                    ),
+                    if(err!=null) Padding(padding:const EdgeInsets.only(top:10), child:Text(err!, style:const TextStyle(color:Colors.red,fontWeight:FontWeight.bold))),
+                    const SizedBox(height:16),
+                    SizedBox(
+                      width:double.infinity, 
+                      child:ElevatedButton(
+                        style:ElevatedButton.styleFrom(backgroundColor:const Color(0xFF0F5B2E), padding:const EdgeInsets.symmetric(vertical:14)), 
+                        onPressed:loading?null:() async {
+                          setState(()=>loading=true); 
+                          final u=uC.text.trim(); 
+                          final p=pC.text.trim();
+                          if(await checkAdminLogin(u,p)){ 
+                            isAdminLoggedIn=true; 
+                            currentTeacher=null; 
+                            setState(()=>loading=false); 
+                            if(!mounted) return; 
+                            Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const HomeDashboard())); 
+                            return; 
+                          }
+                          try{ 
+                            final found=schoolTeachers.firstWhere((t)=>t.username==u.toUpperCase() && t.password==p); 
+                            currentTeacher=found; 
+                            isAdminLoggedIn=false; 
+                            setState(()=>loading=false); 
+                            if(!mounted) return; 
+                            Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const HomeDashboard())); 
+                            return; 
+                          }catch(e){}
+                          setState((){ loading=false; err="Wrong username or password."; });
+                        }, 
+                        child:loading?const SizedBox(width:20,height:20,child:CircularProgressIndicator(color:Colors.white,strokeWidth:2)):const Text("LOGIN", style:TextStyle(fontSize:16,fontWeight:FontWeight.bold))
+                      )
+                    ),
+                    const SizedBox(height:12),
+                    const Text("Contact Admin for login details", style:TextStyle(fontSize:12,color:Colors.black54, fontStyle:FontStyle.italic)),
+                  ],
+                )
+              ),
+            ],
+          ),
+        ),
+      ),
+    ); 
+  }
 }
 
 class HomeDashboard extends StatefulWidget { const HomeDashboard({super.key}); @override State<HomeDashboard> createState()=>_HomeDashboardState(); }
@@ -571,16 +695,22 @@ class _HomeDashboardState extends State<HomeDashboard>{
     final pages = [const DashboardHome(), const StudentsScreen(), const AttendanceScreen(), const ResultsScreen(), const IdCardsScreen(), const AdminScreen()];
     final showAdmin = isAdminLoggedIn;
     return Scaffold(
-      appBar: AppBar(title: Text("FSTC Jalingo - $roleText"), actions:[ IconButton(icon:const Icon(Icons.logout), onPressed:(){ isAdminLoggedIn=false; currentTeacher=null; currentAdminName=null; Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const LoginScreen())); }) ]),
+      appBar: AppBar(title: Text("FSTC Jalingo - $roleText"), backgroundColor: const Color(0xFF0F5B2E), actions:[ IconButton(icon:const Icon(Icons.logout), onPressed:(){ isAdminLoggedIn=false; currentTeacher=null; currentAdminName=null; Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const LoginScreen())); }) ]),
       body: pages[_idx],
-      bottomNavigationBar: BottomNavigationBar(currentIndex:_idx, type:BottomNavigationBarType.fixed, selectedItemColor:Colors.green[800], onTap:(i)=>setState(()=>_idx=i), items:[
-        const BottomNavigationBarItem(icon:Icon(Icons.dashboard), label:"Home"),
-        const BottomNavigationBarItem(icon:Icon(Icons.people), label:"Students"),
-        const BottomNavigationBarItem(icon:Icon(Icons.check_circle), label:"Attendance"),
-        const BottomNavigationBarItem(icon:Icon(Icons.bar_chart), label:"Results"),
-        const BottomNavigationBarItem(icon:Icon(Icons.badge), label:"ID Cards"),
-        if(showAdmin) const BottomNavigationBarItem(icon:Icon(Icons.settings), label:"Settings"),
-      ]),
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex:_idx, 
+        type:BottomNavigationBarType.fixed, 
+        selectedItemColor:const Color(0xFF0F5B2E), 
+        onTap:(i)=>setState(()=>_idx=i), 
+        items:[
+          const BottomNavigationBarItem(icon:Icon(Icons.dashboard), label:"Home"),
+          const BottomNavigationBarItem(icon:Icon(Icons.people), label:"Students"),
+          const BottomNavigationBarItem(icon:Icon(Icons.check_circle), label:"Attend"),
+          const BottomNavigationBarItem(icon:Icon(Icons.bar_chart), label:"Results"),
+          const BottomNavigationBarItem(icon:Icon(Icons.badge), label:"ID Cards"),
+          if(showAdmin) const BottomNavigationBarItem(icon:Icon(Icons.settings), label:"Settings"),
+        ],
+      ),
     );
   }
 }
@@ -593,24 +723,24 @@ class _DashboardHomeState extends State<DashboardHome>{
     final todayPresent = schoolStudents.where((s){ final k="${todayKey()}_${s.studentClass}"; return (attendanceMap[k]??[]).contains(s.admissionNo); }).length;
     final name = isAdminLoggedIn ? (currentAdminName ?? 'Admin') : (currentTeacher?.name ?? 'Teacher');
     return ListView(padding:const EdgeInsets.all(16), children:[
-      Container(padding:const EdgeInsets.all(18), decoration:BoxDecoration(color:Colors.green[800], borderRadius:BorderRadius.circular(16)), child:Column(crossAxisAlignment:CrossAxisAlignment.start, children:[
+      Container(padding:const EdgeInsets.all(18), decoration:BoxDecoration(color:const Color(0xFF0F5B2E), borderRadius:BorderRadius.circular(16)), child:Column(crossAxisAlignment:CrossAxisAlignment.start, children:[
         Text("Welcome, $name", style:const TextStyle(color:Colors.white,fontSize:20,fontWeight:FontWeight.bold)),
         Text(isAdminLoggedIn ? (isPrincipalLoggedIn ? "Principal Dashboard" : "Admin Dashboard") : "Teacher Dashboard", style:const TextStyle(color:Colors.white70)),
         const SizedBox(height:10),
         Row(children:[ Expanded(child:_statBox("$totalStudents","Students")), const SizedBox(width:8), Expanded(child:_statBox("$totalTeachers","Teachers")), const SizedBox(width:8), Expanded(child:_statBox("$todayPresent","Present Today")), ]),
       ])),
       const SizedBox(height:16),
-      Row(children:[ Expanded(child:ListTile(tileColor:Colors.white, shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)), leading:const Icon(Icons.calendar_today,color:Colors.green), title:Text(currentTerm, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text(currentSession))), const SizedBox(width:8), Expanded(child:ListTile(tileColor:Colors.white, shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)), leading:const Icon(Icons.class_,color:Colors.blue), title:Text(isAdminLoggedIn ? "All Classes" : (currentTeacher?.assignedClasses.join(", ") ?? ""), style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("${schoolClasses.length} classes • ${schoolSubjects.length} subjects"))) ]),
+      Row(children:[ Expanded(child:ListTile(tileColor:Colors.white, shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)), leading:const Icon(Icons.calendar_today,color:Color(0xFF0F5B2E)), title:Text(currentTerm, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text(currentSession))), const SizedBox(width:8), Expanded(child:ListTile(tileColor:Colors.white, shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)), leading:const Icon(Icons.class_,color:Colors.blue), title:Text(isAdminLoggedIn ? "All Classes" : (currentTeacher?.assignedClasses.join(", ") ?? ""), style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("${schoolClasses.length} classes • ${schoolSubjects.length} subjects"))) ]),
       const SizedBox(height:16),
       if(isAdminLoggedIn) ...[
-        const Text("Quick Actions - Admin", style:TextStyle(fontSize:16,fontWeight:FontWeight.bold)),
+        const Text("Quick Actions", style:TextStyle(fontSize:16,fontWeight:FontWeight.bold)),
         const SizedBox(height:8),
         Wrap(spacing:8, runSpacing:8, children:[
+          _action(context, "Attendance", Icons.check_circle, ()=>Navigator.push(context, MaterialPageRoute(builder:(_)=>const AttendanceScreen()))),
+          _action(context, "Results", Icons.bar_chart, ()=>Navigator.push(context, MaterialPageRoute(builder:(_)=>const ResultsScreen()))),
+          _action(context, "ID Cards", Icons.badge, ()=>Navigator.push(context, MaterialPageRoute(builder:(_)=>const IdCardsScreen()))),
           _action(context, "Add Student", Icons.person_add, ()=>Navigator.push(context, MaterialPageRoute(builder:(_)=>const StudentsScreen()))),
-          _action(context, "Take Attendance", Icons.check_circle, ()=>Navigator.push(context, MaterialPageRoute(builder:(_)=>const AttendanceScreen()))),
-          _action(context, "Enter Results", Icons.bar_chart, ()=>Navigator.push(context, MaterialPageRoute(builder:(_)=>const ResultsScreen()))),
-          _action(context, "Print ID Cards", Icons.badge, ()=>Navigator.push(context, MaterialPageRoute(builder:(_)=>const IdCardsScreen()))),
-          _action(context, "Sync Attendance", Icons.cloud_upload, () async { final n=await syncAttendanceToFirebase(); if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(n==0?"Nothing to sync":"Synced $n records"))); }),
+          _action(context, "Sync", Icons.cloud_upload, () async { final n=await syncAttendanceToFirebase(); if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(n==0?"Nothing to sync":"Synced $n records"))); }),
         ]),
         const SizedBox(height:16),
         if(pendingSyncAttendance.isNotEmpty) Container(padding:const EdgeInsets.all(12), decoration:BoxDecoration(color:Colors.amber[100], borderRadius:BorderRadius.circular(10)), child:Text("${pendingSyncAttendance.length} attendance records waiting to sync (offline). Tap Sync above.", style:const TextStyle(fontWeight:FontWeight.bold))),
@@ -622,11 +752,18 @@ class _DashboardHomeState extends State<DashboardHome>{
       const SizedBox(height:16),
       const Text("Recent Students", style:TextStyle(fontSize:16,fontWeight:FontWeight.bold)),
       const SizedBox(height:8),
-      for(var s in schoolStudents.take(5)) ListTile(tileColor:Colors.white, shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10)), leading:CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name)) : null), title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("${s.admissionNo} • ${s.studentClass}"), trailing:Text("${totalForStudent(s.admissionNo)} pts")),
+      for(var s in schoolStudents.take(5)) ListTile(
+        tileColor:Colors.white, 
+        shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10)), 
+        leading:CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name)) : null), 
+        title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), 
+        subtitle:Text("${s.admissionNo} • ${s.studentClass}"), 
+        trailing:Text(resultScores.containsKey(s.admissionNo) ? "${totalForStudent(s.admissionNo)} pts" : "No result yet")
+      ),
     ]);
   }
   Widget _statBox(String v, String l)=>Container(padding:const EdgeInsets.all(10), decoration:BoxDecoration(color:Colors.white.withOpacity(0.15), borderRadius:BorderRadius.circular(10)), child:Column(children:[Text(v, style:const TextStyle(color:Colors.white,fontSize:18,fontWeight:FontWeight.bold)), Text(l, style:const TextStyle(color:Colors.white70,fontSize:11))]));
-  Widget _action(BuildContext ctx, String label, IconData icon, VoidCallback onTap)=>GestureDetector(onTap:onTap, child:Container(width:110, padding:const EdgeInsets.all(12), decoration:BoxDecoration(color:Colors.white, borderRadius:BorderRadius.circular(12), border:Border.all(color:Colors.grey.shade200)), child:Column(children:[Icon(icon,color:Colors.green[800]), const SizedBox(height:6), Text(label, textAlign:TextAlign.center, style:const TextStyle(fontSize:11,fontWeight:FontWeight.bold))])) );
+  Widget _action(BuildContext ctx, String label, IconData icon, VoidCallback onTap)=>GestureDetector(onTap:onTap, child:Container(width:110, padding:const EdgeInsets.all(12), decoration:BoxDecoration(color:Colors.white, borderRadius:BorderRadius.circular(12), border:Border.all(color:Colors.grey.shade200)), child:Column(children:[Icon(icon,color:const Color(0xFF0F5B2E)), const SizedBox(height:6), Text(label, textAlign:TextAlign.center, style:const TextStyle(fontSize:11,fontWeight:FontWeight.bold))])) );
 }
 
 class StudentsScreen extends StatefulWidget { const StudentsScreen({super.key}); @override State<StudentsScreen> createState()=>_StudentsScreenState(); }
@@ -635,31 +772,39 @@ class _StudentsScreenState extends State<StudentsScreen>{
   @override Widget build(BuildContext context){
     final classes = allowedClassesForCurrentUser();
     var list = schoolStudents.where((s)=> filterClass=='All' || s.studentClass==filterClass).where((s)=> s.name.toLowerCase().contains(search.toLowerCase()) || s.admissionNo.toLowerCase().contains(search.toLowerCase())).toList();
-    return Scaffold(body:Column(children:[
-      Padding(padding:const EdgeInsets.all(12), child:TextField(onChanged:(v)=>setState(()=>search=v), decoration:InputDecoration(hintText:"Search name / admission no...", prefixIcon:const Icon(Icons.search), border:OutlineInputBorder(borderRadius:BorderRadius.circular(10))))),
-      SingleChildScrollView(scrollDirection:Axis.horizontal, padding:const EdgeInsets.symmetric(horizontal:12), child:Row(children:[ ChoiceChip(label:const Text("All"), selected:filterClass=='All', onSelected:(_)=>setState(()=>filterClass='All')), for(var c in classes) Padding(padding:const EdgeInsets.only(left:6), child:ChoiceChip(label:Text(c), selected:filterClass==c, onSelected:(_)=>setState(()=>filterClass=c))) ])),
-      Expanded(child:ListView.builder(itemCount:list.length, itemBuilder:(ctx,i){ final s=list[i]; return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:4), child:ListTile(
-        leading: CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name)) : null),
-        title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)),
-        subtitle:Text("${s.admissionNo} • ${s.studentClass} • ${s.gender}\nParent: ${s.parentPhone.isEmpty?'No phone':s.parentPhone}"),
-        isThreeLine:true,
-        trailing:PopupMenuButton<String>(onSelected:(v) async {
-          if(v=='report'){ await printOneStudentReport(s); }
-          if(v=='share'){ await shareOneStudentPdf(s); }
-          if(v=='id'){ await printOneIdCard(s); }
-          if(v=='whatsapp'){ await openWhatsAppForStudent(s, context); }
-          if(v=='edit' && isAdminLoggedIn){ _editStudent(s); }
-          if(v=='delete' && isAdminLoggedIn){ setState(()=>schoolStudents.remove(s)); await saveSchoolDataOffline(); }
-        }, itemBuilder:(_)=>[
-          const PopupMenuItem(value:'report', child:Text("Print Report")),
-          const PopupMenuItem(value:'share', child:Text("Share Report PDF")),
-          const PopupMenuItem(value:'id', child:Text("Print ID Card")),
-          const PopupMenuItem(value:'whatsapp', child:Text("Send to Parent WhatsApp")),
-          if(isAdminLoggedIn) const PopupMenuItem(value:'edit', child:Text("Edit Student")),
-          if(isAdminLoggedIn) const PopupMenuItem(value:'delete', child:Text("Delete Student")),
-        ]),
-      )); })),
-    ]), floatingActionButton: isAdminLoggedIn ? FloatingActionButton.extended(onPressed:_addStudent, icon:const Icon(Icons.add), label:const Text("Add Student")) : null);
+    return SafeArea(
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: Column(
+          children:[
+            Padding(padding:const EdgeInsets.all(12), child:TextField(onChanged:(v)=>setState(()=>search=v), decoration:InputDecoration(hintText:"Search name / admission no...", prefixIcon:const Icon(Icons.search), border:OutlineInputBorder(borderRadius:BorderRadius.circular(10))))),
+            SingleChildScrollView(scrollDirection:Axis.horizontal, padding:const EdgeInsets.symmetric(horizontal:12), child:Row(children:[ ChoiceChip(label:const Text("All"), selected:filterClass=='All', onSelected:(_)=>setState(()=>filterClass='All')), for(var c in classes) Padding(padding:const EdgeInsets.only(left:6), child:ChoiceChip(label:Text(c), selected:filterClass==c, onSelected:(_)=>setState(()=>filterClass=c))) ])),
+            Expanded(child:ListView.builder(itemCount:list.length, itemBuilder:(ctx,i){ final s=list[i]; return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:4), child:ListTile(
+              leading: CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name)) : null),
+              title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)),
+              subtitle:Text("${s.admissionNo} • ${s.studentClass} • ${s.gender}\nParent: ${s.parentPhone.isEmpty?'No phone':s.parentPhone}"),
+              isThreeLine:true,
+              trailing:PopupMenuButton<String>(onSelected:(v) async {
+                if(v=='report'){ await printOneStudentReport(s); }
+                if(v=='share'){ await shareOneStudentPdf(s); }
+                if(v=='id'){ await printOneIdCard(s); }
+                if(v=='whatsapp'){ await openWhatsAppForStudent(s, context); }
+                if(v=='edit' && isAdminLoggedIn){ _editStudent(s); }
+                if(v=='delete' && isAdminLoggedIn){ setState(()=>schoolStudents.remove(s)); await saveSchoolDataOffline(); }
+              }, itemBuilder:(_)=>[
+                const PopupMenuItem(value:'report', child:Text("Print Report")),
+                const PopupMenuItem(value:'share', child:Text("Share Report PDF")),
+                const PopupMenuItem(value:'id', child:Text("Print ID Card")),
+                const PopupMenuItem(value:'whatsapp', child:Text("Send to Parent WhatsApp")),
+                if(isAdminLoggedIn) const PopupMenuItem(value:'edit', child:Text("Edit Student")),
+                if(isAdminLoggedIn) const PopupMenuItem(value:'delete', child:Text("Delete Student")),
+              ]),
+            )); })),
+          ],
+        ), 
+        floatingActionButton: isAdminLoggedIn ? FloatingActionButton.extended(backgroundColor: const Color(0xFF0F5B2E), onPressed:_addStudent, icon:const Icon(Icons.add, color: Colors.white), label:const Text("Add Student", style: TextStyle(color: Colors.white))) : null
+      ),
+    );
   }
   void _addStudent() async {
     final nameC=TextEditingController(); final admC=TextEditingController(); final phoneC=TextEditingController(); String cls=schoolClasses.first; String gender='Male'; String? pickedPhoto;
@@ -722,69 +867,77 @@ class _AttendanceScreenState extends State<AttendanceScreen>{
     final students=schoolStudents.where((s)=>s.studentClass==selectedClass).toList();
     final key="${dateKey}_$selectedClass"; final present=attendanceMap[key]??[];
     if(showScanner) return _buildScanner();
-    return Column(children:[
-      Padding(padding:const EdgeInsets.all(12), child:Row(children:[ Expanded(child:DropdownButtonFormField<String>(value:selectedClass, items:classes.map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>setState(()=>selectedClass=v!))), const SizedBox(width:8), Expanded(child:ElevatedButton.icon(icon:const Icon(Icons.qr_code_scanner), label:const Text("SCAN ID"), onPressed:()=>setState(()=>showScanner=true))) ])),
-      Padding(padding:const EdgeInsets.symmetric(horizontal:12), child:Row(children:[
-        InkWell(
-          onTap: () async {
-            final picked = await showDatePicker(context: context, initialDate: DateTime.now(), firstDate: DateTime(2025), lastDate: DateTime(2030));
-            if(picked != null){
-              setState(()=> dateKey = "${picked.year}-${picked.month.toString().padLeft(2,'0')}-${picked.day.toString().padLeft(2,'0')}");
-            }
-          },
-          child: Row(children:[
-            const Icon(Icons.calendar_month, size: 18, color: Colors.green),
-            const SizedBox(width: 4),
-            Text("Date: $dateKey", style:const TextStyle(fontWeight:FontWeight.bold, color: Colors.green)),
-          ]),
-        ),
-        const Spacer(),
-        Text("Present: ${present.length}/${students.length}", style:const TextStyle(fontWeight:FontWeight.bold)),
-        TextButton(onPressed:() async { final f=await exportAttendanceToExcel(dateKey, selectedClass); await Share.shareXFiles([XFile(f.path)]); }, child:const Text("Export Excel")),
-      ])),
-      Expanded(child: ListView.builder(
-        itemCount: students.length,
-        itemBuilder: (ctx, i) {
-          final s = students[i];
-          final isP = present.contains(s.admissionNo);
-          return Card(
-            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-            color: isP ? Colors.green[50] : null,
-            child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor: isP ? Colors.green : Colors.grey,
-                child: Text(getDisplayInitial(s.name), style: const TextStyle(color: Colors.white)),
-              ),
-              title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text(s.admissionNo),
-              trailing: Switch(
-                value: isP,
-                onChanged: (v) async {
-                  setState(() {
-                    if (v) {
-                      var list = attendanceMap[key];
-                      if (list == null) {
-                        attendanceMap[key] = [s.admissionNo];
-                      } else {
-                        list.add(s.admissionNo);
-                      }
-                    } else {
-                      (attendanceMap[key] as List?)?.remove(s.admissionNo);
-                    }
-                  });
-                  await saveAttendanceOffline();
-                  if (v) {
-                    pendingSyncAttendance.add({'date': dateKey, 'class': selectedClass, 'adm': s.admissionNo, 'status': 'Present'});
+    return SafeArea(
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: Column(
+          children:[
+            Padding(padding:const EdgeInsets.all(12), child:Row(children:[ Expanded(child:DropdownButtonFormField<String>(value:selectedClass, items:classes.map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>setState(()=>selectedClass=v!))), const SizedBox(width:8), Expanded(child:ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon:const Icon(Icons.qr_code_scanner, color: Colors.white), label:const Text("SCAN ID", style: TextStyle(color: Colors.white)), onPressed:()=>setState(()=>showScanner=true))) ])),
+            Padding(padding:const EdgeInsets.symmetric(horizontal:12), child:Row(children:[
+              InkWell(
+                onTap: () async {
+                  final picked = await showDatePicker(context: context, initialDate: DateTime.now(), firstDate: DateTime(2025), lastDate: DateTime(2030));
+                  if(picked != null){
+                    setState(()=> dateKey = "${picked.year}-${picked.month.toString().padLeft(2,'0')}-${picked.day.toString().padLeft(2,'0')}");
                   }
-                  await saveAttendanceOffline();
                 },
+                child: Row(children:[
+                  const Icon(Icons.calendar_month, size: 16, color: Color(0xFF0F5B2E)),
+                  const SizedBox(width: 4),
+                  Text("Date: $dateKey", style:const TextStyle(fontSize: 14, fontWeight:FontWeight.bold, color: Color(0xFF0F5B2E))),
+                ]),
               ),
-            ),
-          );
-        },
-      )),
-      Padding(padding:const EdgeInsets.all(12), child:SizedBox(width:double.infinity, child:ElevatedButton(onPressed:() async { final n=await syncAttendanceToFirebase(); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(n==0?"Saved offline":"Synced $n"))); }, child:const Text("SAVE & SYNC")))),
-    ]);
+              const Spacer(),
+              Text("Present: ${present.length}/${students.length}", style:const TextStyle(fontWeight:FontWeight.bold)),
+              TextButton(onPressed:() async { final f=await exportAttendanceToExcel(dateKey, selectedClass); await Share.shareXFiles([XFile(f.path)]); }, child:const Text("Export Excel")),
+            ])),
+            Expanded(child: ListView.builder(
+              itemCount: students.length,
+              itemBuilder: (ctx, i) {
+                final s = students[i];
+                final isP = present.contains(s.admissionNo);
+                return Card(
+                  margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                  color: isP ? Colors.green[50] : null,
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: isP ? const Color(0xFF0F5B2E) : Colors.grey,
+                      child: Text(getDisplayInitial(s.name), style: const TextStyle(color: Colors.white)),
+                    ),
+                    title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(s.admissionNo),
+                    trailing: Switch(
+                      activeColor: const Color(0xFF0F5B2E),
+                      value: isP,
+                      onChanged: (v) async {
+                        setState(() {
+                          if (v) {
+                            var list = attendanceMap[key];
+                            if (list == null) {
+                              attendanceMap[key] = [s.admissionNo];
+                            } else {
+                              list.add(s.admissionNo);
+                            }
+                          } else {
+                            (attendanceMap[key] as List?)?.remove(s.admissionNo);
+                          }
+                        });
+                        await saveAttendanceOffline();
+                        if (v) {
+                          pendingSyncAttendance.add({'date': dateKey, 'class': selectedClass, 'adm': s.admissionNo, 'status': 'Present'});
+                        }
+                        await saveAttendanceOffline();
+                      },
+                    ),
+                  ),
+                );
+              },
+            )),
+            Padding(padding:const EdgeInsets.all(12), child:SizedBox(width:double.infinity, child:ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), onPressed:() async { final n=await syncAttendanceToFirebase(); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(n==0?"Saved offline":"Synced $n"))); }, child:const Text("SAVE & SYNC", style: TextStyle(color: Colors.white))))),
+          ],
+        ),
+      ),
+    );
   }
   Widget _buildScanner(){ return Scaffold(appBar:AppBar(title:const Text("Scan Student ID"), leading:IconButton(icon:const Icon(Icons.close), onPressed:()=>setState(()=>showScanner=false))), body:MobileScanner(onDetect:(cap){ final code=cap.barcodes.firstOrNull?.rawValue; if(code==null) return; final key="${dateKey}_$selectedClass"; final student=schoolStudents.firstWhere((s)=>s.admissionNo==code, orElse:()=>Student(name:'', admissionNo:'', studentClass:'')); if(student.admissionNo.isEmpty){ ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("Not found: $code"))); return; } if(student.studentClass!=selectedClass){ ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("${student.name} is in ${student.studentClass}, not $selectedClass"))); return; } setState((){ showScanner=false; (attendanceMap.putIfAbsent(key, () => []) as List).add(student.admissionNo); }); saveAttendanceOffline(); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("${student.name} marked Present"))); })); }
 }
@@ -797,33 +950,44 @@ class _ResultsScreenState extends State<ResultsScreen>{
     final classes=allowedClassesForCurrentUser(); final subjects=allowedSubjectsForCurrentUser();
     final students=schoolStudents.where((s)=>s.studentClass==selectedClass).where((s)=>s.name.toLowerCase().contains(search.toLowerCase())).toList();
     students.sort((a,b)=>totalForStudent(b.admissionNo).compareTo(totalForStudent(a.admissionNo)));
-    return Column(children:[
-      Padding(padding:const EdgeInsets.all(12), child:Row(children:[ Expanded(child:DropdownButtonFormField<String>(value:selectedClass, items:classes.map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>setState(()=>selectedClass=v!))), const SizedBox(width:8), Expanded(child:DropdownButtonFormField<String>(value:subjects.contains(selectedSubject)?selectedSubject:null, items:subjects.map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>setState(()=>selectedSubject=v!))) ])),
-      Padding(padding:const EdgeInsets.symmetric(horizontal:12), child:Row(children:[ Expanded(child:TextField(onChanged:(v)=>setState(()=>search=v), decoration:InputDecoration(hintText:"Search student...", prefixIcon:const Icon(Icons.search), border:OutlineInputBorder(borderRadius:BorderRadius.circular(10))))), const SizedBox(width:8), ElevatedButton(onPressed:() async { await printAllStudentsInClass(selectedClass); }, child:const Text("Print All")), const SizedBox(width:6), ElevatedButton(onPressed:() async { final f=await exportResultsToExcel(selectedClass); await Share.shareXFiles([XFile(f.path)]); }, child:const Text("Excel")) ])),
-      Expanded(child:ListView.builder(itemCount:students.length, itemBuilder:(ctx,i){ final s=students[i]; final existing=(resultScores[s.admissionNo]??{})[selectedSubject]; return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:4), child:ExpansionTile(leading:CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text("${i+1}") : null), title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start, children:[ Text(s.admissionNo), scoreText(existing), Text("Total: ${totalForStudent(s.admissionNo)} • Avg: ${avgForStudent(s.admissionNo).toStringAsFixed(1)} • Pos: ${positionSuffix(positionForStudent(s))}", style:const TextStyle(fontSize:11)) ]), children:[
-        Padding(padding:const EdgeInsets.all(12), child:Column(children:[
-          _scoreRow(s, selectedSubject),
-          const SizedBox(height:8),
-          Row(children:[
-            Expanded(child:OutlinedButton.icon(icon:const Icon(Icons.comment), label:const Text("Class Teacher Comment"), onPressed:() async {
-              if(!(isAdminLoggedIn || (currentTeacher?.isClassTeacher ?? false))){ ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text("Only Class Teacher or Admin can add this"))); return; }
-              final c=TextEditingController(text:s.classTeacherComment); final ok=await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Class Teacher Comment"), content:TextField(controller:c, maxLines:3, decoration:const InputDecoration(hintText:"e.g Good behaviour, needs to improve in Maths")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
-              if(ok==true){ setState(()=>s.classTeacherComment=c.text.trim()); await saveSchoolDataOffline(); }
-            })),
-            const SizedBox(width:8),
-            Expanded(child:OutlinedButton.icon(icon:const Icon(Icons.rate_review), label:const Text("Principal Comment"), onPressed:() async {
-              if(!isPrincipalLoggedIn){ ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text("Only Principal can add this"))); return; }
-              final c=TextEditingController(text:s.principalComment); final ok=await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Principal Comment"), content:TextField(controller:c, maxLines:3, decoration:const InputDecoration(hintText:"e.g Keep it up / Work harder next term")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
-              if(ok==true){ setState(()=>s.principalComment=c.text.trim()); await saveSchoolDataOffline(); }
-            })),
-          ]),
-          const SizedBox(height:6),
-          if(s.classTeacherComment.isNotEmpty) Align(alignment:Alignment.centerLeft, child:Text("CT: ${s.classTeacherComment}", style:const TextStyle(fontSize:12, fontStyle:FontStyle.italic))),
-          if(s.principalComment.isNotEmpty) Align(alignment:Alignment.centerLeft, child:Text("Principal: ${s.principalComment}", style:const TextStyle(fontSize:12, fontStyle:FontStyle.italic, color:Colors.green))),
-          Row(children:[ TextButton.icon(icon:const Icon(Icons.print), label:const Text("Print Report"), onPressed:()=>printOneStudentReport(s)), TextButton.icon(icon:const Icon(Icons.share), label:const Text("Share PDF"), onPressed:()=>shareOneStudentPdf(s)), TextButton.icon(icon:const Icon(Icons.chat, color: Colors.green), label:const Text("WhatsApp"), onPressed:()=>openWhatsAppForStudent(s, context)) ]),
-        ])),
-      ])); })),
-    ]);
+    return SafeArea(
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: Column(
+          children:[
+            Padding(padding:const EdgeInsets.all(12), child:Row(children:[ Expanded(child:DropdownButtonFormField<String>(value:selectedClass, items:classes.map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>setState(()=>selectedClass=v!))), const SizedBox(width:8), Expanded(child:DropdownButtonFormField<String>(value:subjects.contains(selectedSubject)?selectedSubject:null, items:subjects.map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>setState(()=>selectedSubject=v!))) ])),
+            Padding(padding:const EdgeInsets.symmetric(horizontal:12), child:Row(children:[ Expanded(child:TextField(onChanged:(v)=>setState(()=>search=v), decoration:InputDecoration(hintText:"Search student...", prefixIcon:const Icon(Icons.search), border:OutlineInputBorder(borderRadius:BorderRadius.circular(10))))), const SizedBox(width:8), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), onPressed:() async { await printAllStudentsInClass(selectedClass); }, child:const Text("Print All", style: TextStyle(color: Colors.white))), const SizedBox(width:6), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[800]), onPressed:() async { final f=await exportResultsToExcel(selectedClass); await Share.shareXFiles([XFile(f.path)]); }, child:const Text("Excel", style: TextStyle(color: Colors.white))) ])),
+            Expanded(child:ListView.builder(itemCount:students.length, itemBuilder:(ctx,i){ 
+              final s=students[i]; 
+              final existing=(resultScores[s.admissionNo]??{})[selectedSubject]; 
+              final hasScores = (resultScores[s.admissionNo] ?? {}).isNotEmpty;
+              return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:4), child:ExpansionTile(leading:CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text("${i+1}") : null), title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start, children:[ Text(s.admissionNo), scoreText(existing), Text("Total: ${hasScores ? totalForStudent(s.admissionNo) : '-'} • Avg: ${hasScores ? avgForStudent(s.admissionNo).toStringAsFixed(1) : '-'} • Pos: ${hasScores ? positionSuffix(positionForStudent(s)) : '-'}", style:const TextStyle(fontSize:11)) ]), children:[
+              Padding(padding:const EdgeInsets.all(12), child:Column(children:[
+                _scoreRow(s, selectedSubject),
+                const SizedBox(height:8),
+                Row(children:[
+                  Expanded(child:OutlinedButton.icon(icon:const Icon(Icons.comment), label:const Text("Class Teacher Comment"), onPressed:() async {
+                    if(!(isAdminLoggedIn || (currentTeacher?.isClassTeacher ?? false))){ ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text("Only Class Teacher or Admin can add this"))); return; }
+                    final c=TextEditingController(text:s.classTeacherComment); final ok=await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Class Teacher Comment"), content:TextField(controller:c, maxLines:3, decoration:const InputDecoration(hintText:"e.g Good behaviour, needs to improve in Maths")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
+                    if(ok==true){ setState(()=>s.classTeacherComment=c.text.trim()); await saveSchoolDataOffline(); }
+                  })),
+                  const SizedBox(width:8),
+                  Expanded(child:OutlinedButton.icon(icon:const Icon(Icons.rate_review), label:const Text("Principal Comment"), onPressed:() async {
+                    if(!isPrincipalLoggedIn){ ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text("Only Principal can add this"))); return; }
+                    final c=TextEditingController(text:s.principalComment); final ok=await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Principal Comment"), content:TextField(controller:c, maxLines:3, decoration:const InputDecoration(hintText:"e.g Keep it up / Work harder next term")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
+                    if(ok==true){ setState(()=>s.principalComment=c.text.trim()); await saveSchoolDataOffline(); }
+                  })),
+                ]),
+                const SizedBox(height:6),
+                if(s.classTeacherComment.isNotEmpty) Align(alignment:Alignment.centerLeft, child:Text("CT: ${s.classTeacherComment}", style:const TextStyle(fontSize:12, fontStyle:FontStyle.italic))),
+                if(s.principalComment.isNotEmpty) Align(alignment:Alignment.centerLeft, child:Text("Principal: ${s.principalComment}", style:const TextStyle(fontSize:12, fontStyle:FontStyle.italic, color:Colors.green))),
+                Row(children:[ TextButton.icon(icon:const Icon(Icons.print), label:const Text("Print Report"), onPressed:()=>printOneStudentReport(s)), TextButton.icon(icon:const Icon(Icons.share), label:const Text("Share PDF"), onPressed:()=>shareOneStudentPdf(s)), TextButton.icon(icon:const Icon(Icons.chat, color: Colors.green), label:const Text("WhatsApp"), onPressed:()=>openWhatsAppForStudent(s, context)) ]),
+              ])),
+            ])); })),
+          ],
+        ),
+      ),
+    );
   }
   Widget _scoreRow(Student s, String subj){
     final existing=(resultScores[s.admissionNo]??{})[subj];
@@ -833,7 +997,7 @@ class _ResultsScreenState extends State<ResultsScreen>{
       const SizedBox(width:8),
       Expanded(child:TextField(controller:exC, keyboardType:TextInputType.number, decoration:const InputDecoration(labelText:"Exam /60", border:OutlineInputBorder()))),
       const SizedBox(width:8),
-      ElevatedButton(onPressed:() async {
+      ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), onPressed:() async {
         final ca=int.tryParse(caC.text)??0;
         final ex=int.tryParse(exC.text)??0;
         if(ca>40 || ex>60){
@@ -845,7 +1009,7 @@ class _ResultsScreenState extends State<ResultsScreen>{
         });
         await saveSchoolDataOffline();
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("Saved ${s.name} - $subj: ${ca+ex}")));
-      }, child:const Text("Save")),
+      }, child:const Text("Save", style: TextStyle(color: Colors.white))),
     ]);
   }
 }
@@ -856,70 +1020,84 @@ class _IdCardsScreenState extends State<IdCardsScreen>{
   @override Widget build(BuildContext context){
     final classes=allowedClassesForCurrentUser();
     final list=schoolStudents.where((s)=> filterClass=='All' || s.studentClass==filterClass).toList();
-    return Column(children:[
-      Padding(padding:const EdgeInsets.all(12), child:Row(children:[ Expanded(child:DropdownButtonFormField<String>(value:filterClass, items:[const DropdownMenuItem(value: 'All', child: Text('All')), ...classes.map((e)=>DropdownMenuItem(value:e, child:Text(e)))].toList(), onChanged:(v)=>setState(()=>filterClass=v!))), const SizedBox(width:8), ElevatedButton(onPressed:() async { await printAllIdCardsInClass(filterClass); }, child:const Text("Print All")), const SizedBox(width:6), ElevatedButton(onPressed:() async { await shareAllIdCardsPdf(filterClass); }, child:const Text("Share PDF")) ])),
-      Padding(padding:const EdgeInsets.symmetric(horizontal:12), child:Container(padding:const EdgeInsets.all(10), decoration:BoxDecoration(color:Colors.blue[50], borderRadius:BorderRadius.circular(10)), child:Row(children:[ const Icon(Icons.info, color:Colors.blue, size:18), const SizedBox(width:6), Expanded(child:Text("Emergency on back: $schoolEmergencyNumber • Valid Till: $idCardValidTill — Style: ${schoolIdCardStyle.name.toUpperCase()}", style:const TextStyle(fontSize:11, fontWeight:FontWeight.bold))) ]))),
-      Expanded(child:ListView.builder(itemCount:list.length, itemBuilder:(ctx,i){ final s=list[i]; return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:4), child:ListTile(leading:CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name)) : null), title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("${s.admissionNo} • ${s.studentClass} • Valid Till $idCardValidTill"), trailing:Row(mainAxisSize:MainAxisSize.min, children:[ IconButton(icon:const Icon(Icons.print, color:Colors.green), onPressed:()=>printOneIdCard(s)), IconButton(icon:const Icon(Icons.share, color:Colors.blue), onPressed:()=>shareOneIdCardPdf(s)) ]))); })),
-    ]);
+    return SafeArea(
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: Column(
+          children:[
+            Padding(padding:const EdgeInsets.all(12), child:Row(children:[ Expanded(child:DropdownButtonFormField<String>(value:filterClass, items:[const DropdownMenuItem(value: 'All', child: Text('All')), ...classes.map((e)=>DropdownMenuItem(value:e, child:Text(e)))].toList(), onChanged:(v)=>setState(()=>filterClass=v!))), const SizedBox(width:8), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), onPressed:() async { await printAllIdCardsInClass(filterClass); }, child:const Text("Print All", style: TextStyle(color: Colors.white))), const SizedBox(width:6), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[800]), onPressed:() async { await shareAllIdCardsPdf(filterClass); }, child:const Text("Share PDF", style: TextStyle(color: Colors.white))) ])),
+            Padding(padding:const EdgeInsets.symmetric(horizontal:12), child:Container(padding:const EdgeInsets.all(10), decoration:BoxDecoration(color:Colors.blue[50], borderRadius:BorderRadius.circular(10)), child:Row(children:[ const Icon(Icons.info, color:Colors.blue, size:18), const SizedBox(width:6), Expanded(child:Text("Emergency on back: $schoolEmergencyNumber • Valid Till: $idCardValidTill", style:const TextStyle(fontSize:11, fontWeight:FontWeight.bold, color: Colors.grey[650])))]))),
+            Expanded(child:ListView.builder(itemCount:list.length, itemBuilder:(ctx,i){ final s=list[i]; return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:4), child:ListTile(leading:CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name)) : null), title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("${s.admissionNo} • ${s.studentClass} • Valid Till $idCardValidTill"), trailing:Row(mainAxisSize:MainAxisSize.min, children:[ IconButton(icon:const Icon(Icons.print, color:Color(0xFF0F5B2E)), onPressed:()=>printOneIdCard(s)), IconButton(icon:const Icon(Icons.share, color:Colors.blue), onPressed:()=>shareOneIdCardPdf(s)) ]))); })),
+          ],
+        ),
+      ),
+    );
   }
 }
 
 class AdminScreen extends StatefulWidget { const AdminScreen({super.key}); @override State<AdminScreen> createState()=>_AdminScreenState(); }
 class _AdminScreenState extends State<AdminScreen>{
-  @override Widget build(BuildContext context){ return Scaffold(appBar:AppBar(title:const Text("Admin Settings")), body:ListView(children:[
-    const Padding(padding:EdgeInsets.all(16), child:Text("Term & Session", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
-    ListTile(leading:const Icon(Icons.calendar_today, color:Colors.green), title:Text("Term: $currentTerm", style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("Session: $currentSession"), trailing:const Icon(Icons.edit, color:Colors.blue), onTap:() async {
-      String term = currentTerm; final sessC = TextEditingController(text: currentSession);
-      final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Change Term & Session"), content:Column(mainAxisSize:MainAxisSize.min, children:[DropdownButtonFormField<String>(value:term, items:['1st Term','2nd Term','3rd Term'].map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>term=v!), const SizedBox(height:12), TextField(controller:sessC, decoration:const InputDecoration(labelText:"Session e.g 2025/2026"))]), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
-      if(ok==true){ setState((){ currentTerm=term; currentSession=sessC.text.trim(); }); await saveSchoolDataOffline(); }
-    }),
-    const Divider(),
-    const Padding(padding:EdgeInsets.all(16), child:Text("Classes", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
-    for(var cl in schoolClasses) ListTile(leading:const Icon(Icons.class_, color:Colors.blue), title:Text(cl, style:const TextStyle(fontWeight:FontWeight.bold)), trailing:IconButton(icon:const Icon(Icons.delete, color:Colors.red), onPressed:() async { setState(()=> schoolClasses.remove(cl)); await saveSchoolDataOffline(); })),
-    Padding(padding:const EdgeInsets.symmetric(horizontal:16), child:SizedBox(width:double.infinity, child:OutlinedButton.icon(icon:const Icon(Icons.add), label:const Text("ADD NEW CLASS"), onPressed:() async {
-      final c = TextEditingController(); final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Add New Class"), content:TextField(controller:c, textCapitalization:TextCapitalization.characters, decoration:const InputDecoration(labelText:"e.g SS3B / JSS1A")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
-      if(ok==true && c.text.trim().isNotEmpty){ final v=c.text.trim().toUpperCase(); if(!schoolClasses.contains(v)){ setState(()=> schoolClasses.add(v)); await saveSchoolDataOffline(); } }
-    }))),
-    const SizedBox(height:16),
-    const Padding(padding:EdgeInsets.all(16), child:Text("Subjects", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
-    for(var sb in schoolSubjects) ListTile(leading:const Icon(Icons.book, color:Colors.purple), title:Text(sb, style:const TextStyle(fontWeight:FontWeight.bold)), trailing:IconButton(icon:const Icon(Icons.delete, color:Colors.red), onPressed:() async { setState(()=> schoolSubjects.remove(sb)); await saveSchoolDataOffline(); })),
-    Padding(padding:const EdgeInsets.symmetric(horizontal:16), child:SizedBox(width:double.infinity, child:OutlinedButton.icon(icon:const Icon(Icons.add), label:const Text("ADD NEW SUBJECT"), onPressed:() async {
-      final c = TextEditingController(); final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Add New Subject"), content:TextField(controller:c, textCapitalization:TextCapitalization.words, decoration:const InputDecoration(labelText:"e.g Further Maths")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
-      if(ok==true && c.text.trim().isNotEmpty){ final v=c.text.trim(); if(!schoolSubjects.contains(v)){ setState(()=> schoolSubjects.add(v)); await saveSchoolDataOffline(); } }
-    }))),
-    const Divider(),
-    const Padding(padding:EdgeInsets.all(16), child:Text("ID Card Settings", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
-    SwitchListTile(
-      secondary: const Icon(Icons.style, color: Colors.indigo),
-      title: const Text("Horizontal ID Card Layout", style: TextStyle(fontWeight: FontWeight.bold)),
-      subtitle: Text("Current: ${schoolIdCardStyle.name.toUpperCase()}"),
-      value: schoolIdCardStyle == IdCardStyle.horizontal,
-      onChanged: (val) async {
-        setState(()=> schoolIdCardStyle = val ? IdCardStyle.horizontal : IdCardStyle.vertical);
-        await saveSchoolDataOffline();
-      },
-    ),
-    ListTile(leading:const Icon(Icons.badge, color:Colors.teal), title:Text("Valid Till: $idCardValidTill", style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:const Text("Tap to change - Applies to all ID Cards"), trailing:const Icon(Icons.edit, color:Colors.blue), onTap:() async {
-      final c = TextEditingController(text:idCardValidTill); final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Set ID Card Valid Till"), content:TextField(controller:c, decoration:const InputDecoration(labelText:"e.g June 2028 / July 2029")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
-      if(ok==true && c.text.isNotEmpty){ setState(()=> idCardValidTill=c.text.trim()); await saveSchoolDataOffline(); }
-    }),
-    ListTile(leading:const Icon(Icons.emergency, color:Colors.red), title:Text("Emergency Number: $schoolEmergencyNumber", style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:const Text("This number prints on BACK of every ID Card"), trailing:const Icon(Icons.edit, color:Colors.blue), onTap:() async {
-      final c = TextEditingController(text:schoolEmergencyNumber); final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Emergency Number for ID Card"), content:TextField(controller:c, keyboardType:TextInputType.phone, decoration:const InputDecoration(labelText:"e.g 0803 456 7890", hintText:"0800 000 0000")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
-      if(ok==true && c.text.isNotEmpty){ setState(()=> schoolEmergencyNumber=c.text.trim()); await saveSchoolDataOffline(); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("Emergency updated to $schoolEmergencyNumber - Reprint ID Cards to see it"))); }
-    }),
-    const Divider(),
-    const Padding(padding:EdgeInsets.all(16), child:Text("Teachers", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
-    for(var t in schoolTeachers) ListTile(leading:CircleAvatar(child:Text(getDisplayInitial(t.name))), title:Text(t.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("${t.username} • ${t.assignedClasses.join(', ')} • ${t.assignedSubjects.join(', ')}${t.isClassTeacher ? ' • Class Teacher' : ''}"), trailing:Row(mainAxisSize:MainAxisSize.min, children:[IconButton(icon:const Icon(Icons.edit, color:Colors.blue), onPressed:()=>_editTeacher(t)), IconButton(icon:const Icon(Icons.delete, color:Colors.red), onPressed:() async{ setState(()=>schoolTeachers.remove(t)); await saveTeachersOffline(); })])),
-    Padding(padding:const EdgeInsets.all(16), child:Column(children:[
-      SizedBox(width:double.infinity, child:ElevatedButton.icon(icon:const Icon(Icons.add), label:const Text("ADD NEW TEACHER"), onPressed:()=>_addTeacher())),
-      const SizedBox(height:10),
-      SizedBox(width:double.infinity, child:OutlinedButton.icon(icon:const Icon(Icons.lock), label:const Text("CHANGE MY PASSWORD"), onPressed:()=>_changePass())),
-      const SizedBox(height:10),
-      SizedBox(width:double.infinity, child:OutlinedButton.icon(icon:const Icon(Icons.admin_panel_settings), label:const Text("ADD NEW ADMIN / PRINCIPAL"), onPressed:()=>_addAdmin())),
-      const SizedBox(height:20),
-      const Text("All changes save immediately. No Save All needed.", style:TextStyle(fontSize:12, color:Colors.black54), textAlign:TextAlign.center),
-    ])),
-  ])); }
+  @override Widget build(BuildContext context){ 
+    return SafeArea(
+      child: Scaffold(
+        appBar:AppBar(title:const Text("Admin Settings"), backgroundColor: const Color(0xFF0F5B2E)), 
+        body:ListView(children:[
+          const Padding(padding:EdgeInsets.all(16), child:Text("Term & Session", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
+          ListTile(leading:const Icon(Icons.calendar_today, color:Color(0xFF0F5B2E)), title:Text("Term: $currentTerm", style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("Session: $currentSession"), trailing:const Icon(Icons.edit, color:Colors.blue), onTap:() async {
+            String term = currentTerm; final sessC = TextEditingController(text: currentSession);
+            final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Change Term & Session"), content:Column(mainAxisSize:MainAxisSize.min, children:[DropdownButtonFormField<String>(value:term, items:['1st Term','2nd Term','3rd Term'].map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>term=v!), const SizedBox(height:12), TextField(controller:sessC, decoration:const InputDecoration(labelText:"Session e.g 2025/2026"))]), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
+            if(ok==true){ setState((){ currentTerm=term; currentSession=sessC.text.trim(); }); await saveSchoolDataOffline(); }
+          }),
+          const Divider(),
+          const Padding(padding:EdgeInsets.all(16), child:Text("Classes", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
+          for(var cl in schoolClasses) ListTile(leading:const Icon(Icons.class_, color:Colors.blue), title:Text(cl, style:const TextStyle(fontWeight:FontWeight.bold)), trailing:IconButton(icon:const Icon(Icons.delete, color:Colors.red), onPressed:() async { setState(()=> schoolClasses.remove(cl)); await saveSchoolDataOffline(); })),
+          Padding(padding:const EdgeInsets.symmetric(horizontal:16), child:SizedBox(width:double.infinity, child:OutlinedButton.icon(icon:const Icon(Icons.add), label:const Text("ADD NEW CLASS"), onPressed:() async {
+            final c = TextEditingController(); final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Add New Class"), content:TextField(controller:c, textCapitalization:TextCapitalization.characters, decoration:const InputDecoration(labelText:"e.g SS3B / JSS1A")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
+            if(ok==true && c.text.trim().isNotEmpty){ final v=c.text.trim().toUpperCase(); if(!schoolClasses.contains(v)){ setState(()=> schoolClasses.add(v)); await saveSchoolDataOffline(); } }
+          }))),
+          const SizedBox(height:16),
+          const Padding(padding:EdgeInsets.all(16), child:Text("Subjects", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
+          for(var sb in schoolSubjects) ListTile(leading:const Icon(Icons.book, color:Colors.purple), title:Text(sb, style:const TextStyle(fontWeight:FontWeight.bold)), trailing:IconButton(icon:const Icon(Icons.delete, color:Colors.red), onPressed:() async { setState(()=> schoolSubjects.remove(sb)); await saveSchoolDataOffline(); })),
+          Padding(padding:const EdgeInsets.symmetric(horizontal:16), child:SizedBox(width:double.infinity, child:OutlinedButton.icon(icon:const Icon(Icons.add), label:const Text("ADD NEW SUBJECT"), onPressed:() async {
+            final c = TextEditingController(); final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Add New Subject"), content:TextField(controller:c, textCapitalization:TextCapitalization.words, decoration:const InputDecoration(labelText:"e.g Further Maths")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
+            if(ok==true && c.text.trim().isNotEmpty){ final v=c.text.trim(); if(!schoolSubjects.contains(v)){ setState(()=> schoolSubjects.add(v)); await saveSchoolDataOffline(); } }
+          }))),
+          const Divider(),
+          const Padding(padding:EdgeInsets.all(16), child:Text("ID Card Settings", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
+          SwitchListTile(
+            secondary: const Icon(Icons.style, color: Colors.indigo),
+            title: const Text("Horizontal ID Card Layout", style: TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Text("Current: ${schoolIdCardStyle.name.toUpperCase()}"),
+            value: schoolIdCardStyle == IdCardStyle.horizontal,
+            onChanged: (val) async {
+              setState(()=> schoolIdCardStyle = val ? IdCardStyle.horizontal : IdCardStyle.vertical);
+              await saveSchoolDataOffline();
+            },
+          ),
+          ListTile(leading:const Icon(Icons.badge, color:Colors.teal), title:Text("Valid Till: $idCardValidTill", style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:const Text("Tap to change - Applies to all ID Cards"), trailing:const Icon(Icons.edit, color:Colors.blue), onTap:() async {
+            final c = TextEditingController(text:idCardValidTill); final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Set ID Card Valid Till"), content:TextField(controller:c, decoration:const InputDecoration(labelText:"e.g June 2028 / July 2029")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
+            if(ok==true && c.text.isNotEmpty){ setState(()=> idCardValidTill=c.text.trim()); await saveSchoolDataOffline(); }
+          }),
+          ListTile(leading:const Icon(Icons.emergency, color:Colors.red), title:Text("Emergency Number: $schoolEmergencyNumber", style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:const Text("This number prints on BACK of every ID Card"), trailing:const Icon(Icons.edit, color:Colors.blue), onTap:() async {
+            final c = TextEditingController(text:schoolEmergencyNumber); final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Emergency Number for ID Card"), content:TextField(controller:c, keyboardType:TextInputType.phone, decoration:const InputDecoration(labelText:"e.g 0803 456 7890", hintText:"0800 000 0000")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
+            if(ok==true && c.text.isNotEmpty){ setState(()=> schoolEmergencyNumber=c.text.trim()); await saveSchoolDataOffline(); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("Emergency updated to $schoolEmergencyNumber - Reprint ID Cards to see it"))); }
+          }),
+          const Divider(),
+          const Padding(padding:EdgeInsets.all(16), child:Text("Teachers", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
+          for(var t in schoolTeachers) ListTile(leading:CircleAvatar(child:Text(getDisplayInitial(t.name))), title:Text(t.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("${t.username} • ${t.assignedClasses.join(', ')} • ${t.assignedSubjects.join(', ')}${t.isClassTeacher ? ' • Class Teacher' : ''}"), trailing:Row(mainAxisSize:MainAxisSize.min, children:[IconButton(icon:const Icon(Icons.edit, color:Colors.blue), onPressed:()=>_editTeacher(t)), IconButton(icon:const Icon(Icons.delete, color:Colors.red), onPressed:() async{ setState(()=>schoolTeachers.remove(t)); await saveTeachersOffline(); })])),
+          Padding(padding:const EdgeInsets.all(16), child:Column(children:[
+            SizedBox(width:double.infinity, child:ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon:const Icon(Icons.add, color: Colors.white), label:const Text("ADD NEW TEACHER", style: TextStyle(color: Colors.white)), onPressed:()=>_addTeacher())),
+            const SizedBox(height:10),
+            SizedBox(width:double.infinity, child:OutlinedButton.icon(icon:const Icon(Icons.lock), label:const Text("CHANGE MY PASSWORD"), onPressed:()=>_changePass())),
+            const SizedBox(height:10),
+            SizedBox(width:double.infinity, child:OutlinedButton.icon(icon:const Icon(Icons.admin_panel_settings), label:const Text("ADD NEW ADMIN / PRINCIPAL"), onPressed:()=>_addAdmin())),
+            const SizedBox(height:20),
+            const Text("All changes save immediately. No Save All needed.", style:TextStyle(fontSize:12, color:Colors.black54), textAlign:TextAlign.center),
+          ])),
+        ]),
+      ),
+    ); 
+  }
   void _addTeacher() async {
     final nameC = TextEditingController();
     final userC = TextEditingController();
