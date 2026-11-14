@@ -18,13 +18,27 @@ import 'tabs/portal_tabs.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
-  await loadSchoolDataOffline();
-  await loadAttendanceOffline();
-  await loadTeachersOffline();
+  
+  try {
+    await Firebase.initializeApp();
+  } catch (e) {
+    debugPrint("Firebase initialization warning: $e");
+  }
+
+  try {
+    await loadSchoolDataOffline();
+    await loadAttendanceOffline();
+    await loadTeachersOffline();
+  } catch (e) {
+    debugPrint("Offline loading warning: $e");
+  }
+
   try {
     await syncAttendanceToFirebase();
-  } catch (e) {}
+  } catch (e) {
+    debugPrint("Background sync warning: $e");
+  }
+
   runApp(const SchoolApp());
 }
 
