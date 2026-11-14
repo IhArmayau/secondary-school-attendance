@@ -167,7 +167,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       StudentsTab(userRole: widget.userRole, apiKey: openRouterApiKey),
       const AttendanceTab(),
       const ResultsReportTab(),
-      AiLessonPlanTab(apiKey: openRouterApiKey),
+      AiLessonPlanTab(apiKey: openRouterApiKey), // Fixed instantiation
       if (widget.userRole == 'Admin' || widget.userRole == 'Principal')
         AdminSettingsTab(currentApiKey: openRouterApiKey, onKeySaved: _loadSettings),
     ];
