@@ -15,12 +15,20 @@ external String get currentTerm;
 external String get currentSession;
 external List<Student> get schoolStudents;
 external List<Teacher> get schoolTeachers;
+
 external Teacher? get currentTeacher;
+external set currentTeacher(Teacher? t);
+
 external Map get resultScores;
 external Map get attendanceMap;
 external List get pendingSyncAttendance;
+
 external bool get isAdminLoggedIn;
+external set isAdminLoggedIn(bool v);
+
 external bool get isPrincipalLoggedIn;
+external set isPrincipalLoggedIn(bool v);
+
 external String? get currentAdminName;
 external IdCardStyle get schoolIdCardStyle;
 external set schoolIdCardStyle(IdCardStyle s);
