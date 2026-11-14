@@ -11,6 +11,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:excel/excel.dart';
 
 import 'models/student.dart';
 import 'tabs/portal_tabs.dart';
