@@ -1,264 +1,714 @@
+import 'dart:io';
+import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:share_plus/share_plus.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'models/student.dart';
 import 'tabs/portal_tabs.dart';
-import 'tabs/ai_suite_tab.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp();
+  await loadSchoolDataOffline();
+  await loadAttendanceOffline();
+  await loadTeachersOffline();
   try {
-    await Firebase.initializeApp();
+    await syncAttendanceToFirebase();
+  } catch (e) {}
+  runApp(const SchoolApp());
+}
+
+const String appLogo = 'assets/icon/fstc_logo.jpeg';
+IdCardStyle schoolIdCardStyle = IdCardStyle.vertical;
+List<String> schoolClasses = ['SS1A','SS1B','SS1C','SS2A','SS2B','SS3A'];
+List<String> schoolSubjects = ['English','Mathematics','Biology','Chemistry','Physics','Economics','CRS','Geography'];
+String currentTerm = '1st Term';
+String currentSession = '2025/2026';
+String schoolName = 'Federal Science & Technical College';
+String schoolNameCaps = 'FEDERAL SCIENCE AND TECHNICAL COLLEGE, JALINGO';
+String schoolAddress = 'Jalingo - Taraba State';
+String adminDashboardFilter = 'All';
+String idCardValidTill = 'June 2028';
+String schoolEmergencyNumber = '0800 000 0000';
+
+pw.MemoryImage? cachedPdfLogo;
+Future<pw.MemoryImage?> loadLogoForPdf() async {
+  if (cachedPdfLogo != null) return cachedPdfLogo;
+  try {
+    final data = await rootBundle.load(appLogo);
+    cachedPdfLogo = pw.MemoryImage(data.buffer.asUint8List());
+    return cachedPdfLogo;
+  } catch (e) { return null; }
+}
+
+Future<pw.MemoryImage?> loadStudentPhotoForPdf(String? path) async {
+  if (path == null || path.isEmpty) return null;
+  try {
+    final file = File(path);
+    if (await file.exists()) {
+      final bytes = await file.readAsBytes();
+      return pw.MemoryImage(bytes);
+    }
+  } catch(e){}
+  return null;
+}
+
+pw.Widget pdfLogoWidget(pw.MemoryImage? logo, double size){
+  if (logo == null) return pw.Container(width: size, height: size, decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, border: pw.Border.all(color: PdfColors.green900)), child: pw.Center(child: pw.Text("FSTC", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900))));
+  return pw.Container(width: size, height: size, decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, border: pw.Border.all(color: PdfColors.green900, width: 1)), child: pw.ClipOval(child: pw.Image(logo, width: size, height: size, fit: pw.BoxFit.cover)));
+}
+
+pw.Widget pdfStudentPhotoWidget(pw.MemoryImage? photo, String name, double size){
+  if (photo == null) {
+    return pw.Container(
+      width: size, height: size,
+      decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, border: pw.Border.all(color: PdfColors.green900, width: 1.5)),
+      child: pw.Center(child: pw.Text(getDisplayInitial(name), style: pw.TextStyle(fontSize: size * 0.4, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)))
+    );
+  }
+  return pw.Container(
+    width: size, height: size,
+    decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, border: pw.Border.all(color: PdfColors.green900, width: 1.5)),
+    child: pw.ClipOval(child: pw.Image(photo, width: size, height: size, fit: pw.BoxFit.cover))
+  );
+}
+
+String getDisplayInitial(String fullName){
+  String n = fullName.trim();
+  if(n.startsWith('Mr. ')) n = n.substring(4);
+  if(n.startsWith('Mrs. ')) n = n.substring(5);
+  if(n.startsWith('Miss ')) n = n.substring(6);
+  if(n.isEmpty) return "S";
+  return n[0].toUpperCase();
+}
+
+List<String> allowedClassesForCurrentUser() {
+  if (isAdminLoggedIn || isPrincipalLoggedIn) return schoolClasses;
+  if (currentTeacher != null) return currentTeacher!.assignedClasses;
+  return schoolClasses;
+}
+List<String> allowedSubjectsForCurrentUser() {
+  if (isAdminLoggedIn || isPrincipalLoggedIn) return schoolSubjects;
+  if (currentTeacher != null) return currentTeacher!.assignedSubjects;
+  return schoolSubjects;
+}
+
+const String defaultAdminUser = 'ADMIN';
+const String defaultAdminPass = 'admin1234';
+String? currentAdminName;
+String? currentAdminUsername;
+String? currentAdminDocId;
+bool isAdminLoggedIn = false;
+bool isPrincipalLoggedIn = false;
+bool get isAdminViewOnlyForComments => isAdminLoggedIn && !isPrincipalLoggedIn;
+
+Future<void> cacheAdminOffline(String username, String password, String name, String? docId) async {
+  final p = await SharedPreferences.getInstance();
+  final raw = p.getString('offline_admins_map') ?? '{}';
+  final Map<String, dynamic> admins = jsonDecode(raw);
+  admins[username.trim().toUpperCase()] = {
+    'password': password.trim(),
+    'name': name.trim(),
+    'docId': docId,
+  };
+  await p.setString('offline_admins_map', jsonEncode(admins));
+}
+
+Future<bool> checkAdminLogin(String username, String password) async {
+  final u = username.trim().toUpperCase();
+  final p = password.trim();
+
+  try {
+    final snap = await FirebaseFirestore.instance.collection('school_admins').where('username', isEqualTo: u).get();
+    if (snap.docs.isNotEmpty) {
+      final data = snap.docs.first.data();
+      if (data['password'] == p) {
+        currentAdminName = data['name'] ?? u;
+        currentAdminUsername = u;
+        currentAdminDocId = snap.docs.first.id;
+        await cacheAdminOffline(u, p, currentAdminName!, currentAdminDocId);
+        return true;
+      } else {
+        return false;
+      }
+    }
+  } catch (e) {}
+
+  final prefs = await SharedPreferences.getInstance();
+  final raw = prefs.getString('offline_admins_map');
+  if (raw != null) {
+    final Map<String, dynamic> admins = jsonDecode(raw);
+    if (admins.containsKey(u)) {
+      if (admins[u]['password'] == p) {
+        currentAdminName = admins[u]['name'] ?? u;
+        currentAdminUsername = u;
+        currentAdminDocId = admins[u]['docId'];
+        return true;
+      } else {
+        return false;
+      }
+    }
+  }
+
+  if (u == defaultAdminUser && p == defaultAdminPass) {
+    currentAdminName = 'College Admin (Offline)';
+    currentAdminUsername = u;
+    currentAdminDocId = null;
+    return true;
+  }
+  return false;
+}
+
+Future<bool> changeAdminPassword(String oldPass, String newPass) async {
+  final u = currentAdminUsername ?? defaultAdminUser;
+  final cleanNew = newPass.trim();
+  try {
+    if (currentAdminDocId != null) {
+      await FirebaseFirestore.instance.collection('school_admins').doc(currentAdminDocId).update({'password': cleanNew});
+    } else {
+      final snap = await FirebaseFirestore.instance.collection('school_admins').where('username', isEqualTo: u).get();
+      if (snap.docs.isNotEmpty) {
+        await FirebaseFirestore.instance.collection('school_admins').doc(snap.docs.first.id).update({'password': cleanNew});
+        currentAdminDocId = snap.docs.first.id;
+      } else {
+        final doc = await FirebaseFirestore.instance.collection('school_admins').add({
+          'username': u,
+          'password': cleanNew,
+          'name': currentAdminName ?? u,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+        currentAdminDocId = doc.id;
+      }
+    }
+    await cacheAdminOffline(u, cleanNew, currentAdminName ?? u, currentAdminDocId);
+    return true;
   } catch (e) {
-    debugPrint("Firebase init warning: $e");
-  }
-  await Hive.initFlutter();
-  await Hive.openBox('offline_cache');
-  runApp(const FstcJalingoApp());
-}
-
-class FstcJalingoApp extends StatelessWidget {
-  const FstcJalingoApp({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'FSTC Jalingo Portal & AI Suite',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        primaryColor: const Color(0xFF0F5B2E),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0F5B2E),
-          primary: const Color(0xFF0F5B2E),
-          secondary: const Color(0xFFD4AF37),
-        ),
-        scaffoldBackgroundColor: const Color(0xFFF4F7F6),
-        fontFamily: 'Roboto',
-      ),
-      home: const LoginScreen(),
-    );
+    await cacheAdminOffline(u, cleanNew, currentAdminName ?? u, currentAdminDocId);
+    return true;
   }
 }
 
-// ==========================================
-// LOGIN SCREEN & RBAC AUTHENTICATION
-// ==========================================
-class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
-
-  @override
-  State<LoginScreen> createState() => _LoginScreenState();
+Future<void> saveNewAdminToFirebase(String username, String password, String name) async {
+  final u = username.trim().toUpperCase();
+  final p = password.trim();
+  final n = name.trim();
+  String? docId;
+  try {
+    final doc = await FirebaseFirestore.instance.collection('school_admins').add({
+      'username': u,
+      'password': p,
+      'name': n,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    docId = doc.id;
+  } catch (e) {}
+  await cacheAdminOffline(u, p, n, docId);
 }
 
-class _LoginScreenState extends State<LoginScreen> {
-  final _usernameController = TextEditingController();
-  final _passwordController = TextEditingController();
-  String _selectedRole = 'Admin';
-  bool _isLoading = false;
+List<Teacher> schoolTeachers = [
+  Teacher(name: 'Mr. Habibu Armaya\'u', username: 'HABIBU', password: '1234', assignedClasses: ['SS1A'], assignedSubjects: ['English'], isClassTeacher: true),
+  Teacher(name: 'Mr. Musa Ibrahim', username: 'MUSA', password: '1234', assignedClasses: ['SS1A','SS1B'], assignedSubjects: ['Mathematics']),
+  Teacher(name: 'Mrs. Amina Yusuf', username: 'AMINA', password: '1234', assignedClasses: ['SS1A','SS2A'], assignedSubjects: ['English']),
+  Teacher(name: 'Mr. John Okafor', username: 'JOHN', password: '1234', assignedClasses: ['SS1A','SS1B','SS2A'], assignedSubjects: ['Biology','Chemistry']),
+];
+Teacher? currentTeacher;
 
-  void _login() async {
-    setState(() => _isLoading = true);
-    await Future.delayed(const Duration(milliseconds: 600));
-    setState(() => _isLoading = false);
+Future<void> saveTeachersOffline() async {
+  final p = await SharedPreferences.getInstance();
+  await p.setStringList('schoolTeachers', schoolTeachers.map((t) => jsonEncode({'name':t.name,'user':t.username,'pass':t.password,'classes':t.assignedClasses,'subjects':t.assignedSubjects,'isClassTeacher':t.isClassTeacher})).toList());
+  try {
+    for (var t in schoolTeachers) {
+      await FirebaseFirestore.instance.collection('school_teachers').doc(t.username).set({'name': t.name,'username': t.username,'password': t.password,'classes': t.assignedClasses,'subjects': t.assignedSubjects,'isClassTeacher': t.isClassTeacher});
+    }
+  } catch(e){}
+}
 
-    String user = _usernameController.text.trim();
-    if (user.isEmpty) user = _selectedRole;
+Future<void> loadTeachersOffline() async {
+  final p = await SharedPreferences.getInstance();
+  final list = p.getStringList('schoolTeachers');
+  if (list != null && list.isNotEmpty) { schoolTeachers = list.map((e){ final m=jsonDecode(e); return Teacher(name:m['name'],username:m['user'],password:m['pass'],assignedClasses:List<String>.from(m['classes']),assignedSubjects:List<String>.from(m['subjects']),isClassTeacher:m['isClassTeacher']??false); }).toList(); }
+  try {
+    final snap = await FirebaseFirestore.instance.collection('school_teachers').get();
+    if (snap.docs.isNotEmpty) { schoolTeachers = snap.docs.map((d){ final m=d.data(); return Teacher(name:m['name'],username:m['username'],password:m['password'],assignedClasses:List<String>.from(m['classes']??[]),assignedSubjects:List<String>.from(m['subjects']??[]),isClassTeacher:m['isClassTeacher']??false); }).toList(); }
+  } catch(e){}
+}
 
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (context) => DashboardScreen(userRole: _selectedRole, username: user),
-      ),
-    );
+List<Student> schoolStudents = [
+  Student(name:'Amina Bello', admissionNo:'FSTC/JAL/025', studentClass:'SS1A', gender:'Female', parentPhone:'08030000000'),
+  Student(name:'Musa Ibrahim', admissionNo:'FSTC/JAL/026', studentClass:'SS1A', gender:'Male', parentPhone:'08031111111'),
+];
+
+Map resultScores = {};
+Map attendanceMap = {};
+List pendingSyncAttendance = [];
+
+String todayKey(){ final n=DateTime.now(); return "${n.year}-${n.month.toString().padLeft(2,'0')}-${n.day.toString().padLeft(2,'0')}"; }
+String todayDisplay(){ final n=DateTime.now(); return "${n.day.toString().padLeft(2,'0')}/${n.month.toString().padLeft(2,'0')}/${n.year}"; }
+String gradeFor(int t){ if(t>=70) return 'A'; if(t>=60) return 'B'; if(t>=50) return 'C'; if(t>=40) return 'D'; return 'F'; }
+String remarkFor(int t){ if(t>=70) return 'Excellent'; if(t>=60) return 'Very Good'; if(t>=50) return 'Good'; if(t>=40) return 'Fair'; return 'Needs Improvement'; }
+String teacherForSubject(String subj){ try{ return schoolTeachers.firstWhere((e)=>e.assignedSubjects.contains(subj)).name; }catch(e){ return "No Teacher Assigned"; } }
+String positionSuffix(int pos){ if(pos==1) return "1st"; if(pos==2) return "2nd"; if(pos==3) return "3rd"; return "${pos}th"; }
+String expiryForStudent(Student s){ return idCardValidTill; }
+
+int totalForStudent(String adm){ 
+  final m=resultScores[adm]??{}; 
+  if(m.isEmpty) return 0;
+  int t=0; 
+  m.forEach((k,v){ 
+    final list = v as List;
+    t+= (list[0] as num).toInt() + (list[1] as num).toInt(); 
+  }); 
+  return t; 
+}
+
+double avgForStudent(String adm){ final m=resultScores[adm]??{}; if(m.isEmpty) return 0; return totalForStudent(adm)/m.length; }
+
+int positionForStudent(Student s){
+  final classmates=schoolStudents.where((e)=>e.studentClass==s.studentClass).toList();
+  var ranked = []; 
+  for(var c in classmates){ ranked.add({'student':c,'total':totalForStudent(c.admissionNo)}); }
+  ranked.sort((a,b)=>(b['total'] as int).compareTo(a['total'] as int));
+  return ranked.indexWhere((e)=>(e['student'] as Student).admissionNo==s.admissionNo)+1;
+}
+
+int totalInClass(String cls)=>schoolStudents.where((s)=>s.studentClass==cls).length;
+String formatPhoneForWhatsApp(String raw){ String p=raw.replaceAll(RegExp(r'[^0-9]'),''); if(p.startsWith('0')) p='234'+p.substring(1); if(p.startsWith('+234')) p=p.substring(1); return p; }
+
+String whatsappMessageForStudent(Student s){
+  final scores = resultScores[s.admissionNo] ?? {};
+  final hasScores = scores.isNotEmpty;
+  final total = hasScores ? totalForStudent(s.admissionNo).toString() : '-';
+  final avg = hasScores ? avgForStudent(s.admissionNo).toStringAsFixed(1) : '-';
+  final pos = hasScores ? "${positionSuffix(positionForStudent(s))} out of ${totalInClass(s.studentClass)}" : '-';
+  return "Hello, this is FSTC Jalingo.\n\nReport Sheet for ${s.name} (${s.studentClass})\n$currentTerm - $currentSession\n\nTotal: $total | Average: $avg | Position: $pos\n\nClass Teacher Comment: ${s.classTeacherComment}\nPrincipal Comment: ${s.principalComment}\n\nPlease sign and return. Thank you.\nFSTC Jalingo";
+}
+
+Future<void> openWhatsAppForStudent(Student s, BuildContext context) async {
+  if(s.parentPhone.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text("No parent phone provided")));
+    return;
   }
+  final phone = formatPhoneForWhatsApp(s.parentPhone);
+  final msg = whatsappMessageForStudent(s);
+  final url = Uri.parse("https://wa.me/$phone?text=${Uri.encodeComponent(msg)}");
+  try {
+    if(await canLaunchUrl(url)){
+      await launchUrl(url, mode: LaunchMode.externalApplication);
+      return;
+    }
+  } catch(e){}
+  await shareReportToParentWhatsApp(s);
+}
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [Color(0xFF0F5B2E), Color(0xFF052110)],
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
+pw.Page buildReportSheetPage(Student s, [pw.MemoryImage? logo]){
+  final scores=resultScores[s.admissionNo]??{}; 
+  final total=totalForStudent(s.admissionNo); 
+  final hasScores = scores.isNotEmpty;
+  final avg=hasScores ? avgForStudent(s.admissionNo) : 0.0; 
+  final pos=hasScores ? positionForStudent(s) : 0; 
+  final totalStudents=totalInClass(s.studentClass);
+
+  return pw.Page(pageFormat:PdfPageFormat.a4, margin:const pw.EdgeInsets.all(20), build:(context){
+    return pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start, children:[
+      pw.Center(child: pdfLogoWidget(logo, 55)),
+      pw.SizedBox(height: 6),
+      pw.Center(child:pw.Text(schoolNameCaps, style:pw.TextStyle(fontSize:15,fontWeight:pw.FontWeight.bold,color:PdfColors.green900))),
+      pw.Center(child:pw.Text(schoolAddress, style:const pw.TextStyle(fontSize:10,color:PdfColors.grey700))),
+      pw.Divider(thickness:2,color:PdfColors.green900),
+      pw.Center(child:pw.Text("$currentTerm REPORT SHEET - $currentSession", style:pw.TextStyle(fontSize:13,fontWeight:pw.FontWeight.bold))),
+      pw.SizedBox(height:10),
+      pw.Text("Name: ${s.name}"), pw.Text("Admission No: ${s.admissionNo}"), pw.Text("Class: ${s.studentClass}"), pw.Text("Gender: ${s.gender}"), pw.Text("No. in Class: $totalStudents"),
+      pw.SizedBox(height:8), 
+      pw.Text("Total: ${hasScores ? total.toString() : '-'}"), 
+      pw.Text("Average: ${hasScores ? avg.toStringAsFixed(1) : '-'}"), 
+      pw.Text("Position: ${hasScores ? '${positionSuffix(pos)} / $totalStudents' : '-'}"),
+      pw.SizedBox(height:8),
+      pw.Table(border:pw.TableBorder.all(color:PdfColors.grey400), children:[
+        pw.TableRow(children:[pw.Text("Subject"),pw.Text("CA"),pw.Text("Exam"),pw.Text("Total"),pw.Text("Grade"),pw.Text("Remark")]),
+        for(var subj in schoolSubjects) pw.TableRow(children:[
+          pw.Text(subj),
+          pw.Text(scores.containsKey(subj) ? "${(scores[subj] as List)[0]}" : "No Score"),
+          pw.Text(scores.containsKey(subj) ? "${(scores[subj] as List)[1]}" : "No Score"),
+          pw.Text(scores.containsKey(subj) ? "${(scores[subj] as List)[0] + (scores[subj] as List)[1]}" : "-"),
+          pw.Text(scores.containsKey(subj) ? gradeFor((scores[subj] as List)[0] + (scores[subj] as List)[1]) : "-"),
+          pw.Text(scores.containsKey(subj) ? remarkFor((scores[subj] as List)[0] + (scores[subj] as List)[1]) : "-"),
+        ]),
+      ]),
+      pw.SizedBox(height:12),
+      pw.Text("Class Teacher's Comment:", style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 11)), pw.SizedBox(height: 2),
+      pw.Text(s.classTeacherComment.isEmpty ? "________________________________________________________________________" : s.classTeacherComment, style: const pw.TextStyle(fontSize: 11)),
+      pw.SizedBox(height: 8),
+      pw.Text("Principal's Comment:", style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 11)), pw.SizedBox(height: 2),
+      pw.Text(s.principalComment.isEmpty ? "________________________________________________________________________" : s.principalComment, style: const pw.TextStyle(fontSize: 11)),
+      pw.SizedBox(height: 8),
+      pw.Text("Next Term Begins: __________________    Fees Paid: __________________"), pw.SizedBox(height:14),
+      pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween, children:[pw.Text("Class Teacher Sign: __________"), pw.Text("Principal Sign: __________")]),
+    ]);
+  });
+}
+
+Future<File> makeReportPdfFile(Student s) async {
+  final logo = await loadLogoForPdf();
+  final pdf=pw.Document(); pdf.addPage(buildReportSheetPage(s, logo)); final bytes=await pdf.save(); final dir=await getTemporaryDirectory(); final f=File('${dir.path}/Report_${s.name.replaceAll(' ','_')}_${s.studentClass}.pdf'); await f.writeAsBytes(bytes); return f;
+}
+Future<void> shareReportToParentWhatsApp(Student s) async {
+  final file=await makeReportPdfFile(s); await Share.shareXFiles([XFile(file.path)], text:whatsappMessageForStudent(s), subject:"Report Sheet - ${s.name}");
+}
+
+Widget scoreText(List? existing){
+  if(existing==null) return const Text("-", style:TextStyle(fontWeight:FontWeight.bold,color:Colors.red,fontSize:12));
+  final total= (existing[0] as num).toInt() + (existing[1] as num).toInt(); 
+  return Text("$total - ${gradeFor(total)}", style:const TextStyle(fontWeight:FontWeight.bold));
+}
+
+Future<void> printOneStudentReport(Student s) async { final logo=await loadLogoForPdf(); final pdf=pw.Document(); pdf.addPage(buildReportSheetPage(s, logo)); await Printing.layoutPdf(onLayout:(format) async=>pdf.save()); }
+Future<void> printAllStudentsInClass(String cls) async {
+  final logo=await loadLogoForPdf();
+  final pdf=pw.Document(); final students=schoolStudents.where((s)=>s.studentClass==cls).toList(); students.sort((a,b)=>totalForStudent(b.admissionNo).compareTo(totalForStudent(a.admissionNo))); for(var s in students){ pdf.addPage(buildReportSheetPage(s, logo)); } await Printing.layoutPdf(onLayout:(format) async=>pdf.save());
+}
+Future<void> shareOneStudentPdf(Student s) async { final file=await makeReportPdfFile(s); await Share.shareXFiles([XFile(file.path)], text:whatsappMessageForStudent(s)); }
+
+pw.Widget buildIdCardFront(Student s, [pw.MemoryImage? logo, pw.MemoryImage? photo]){
+  if(schoolIdCardStyle == IdCardStyle.horizontal){
+    return pw.Container(
+      width: 243, 
+      height: 153, 
+      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8), 
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
+      child: pw.Column(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children:[
+          pw.Row(children:[ pdfLogoWidget(logo, 24), pw.SizedBox(width: 6), pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[ pw.Text("FSTC JALINGO", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)), pw.Text("STUDENT IDENTITY CARD", style: const pw.TextStyle(fontSize: 6, color: PdfColors.grey700)), ]))]),
+          pw.Divider(color: PdfColors.green900, thickness: 1, height: 4),
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children:[
+              pdfStudentPhotoWidget(photo, s.name, 50),
+              pw.SizedBox(width: 12),
+              pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[
+                pw.Text(s.name, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+                pw.SizedBox(height: 3),
+                pw.Text(s.admissionNo, style: const pw.TextStyle(fontSize: 8)),
+                pw.SizedBox(height: 3),
+                pw.Text(s.gender, style: const pw.TextStyle(fontSize: 8)),
+                pw.SizedBox(height: 3),
+                pw.Text("Valid Till: ${expiryForStudent(s)}", style: const pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
+              ])),
+            ],
           ),
+          pw.Divider(color: PdfColors.grey300, thickness: 0.5, height: 4),
+          pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children:[ pw.Text("Principal Sign: _____________", style: const pw.TextStyle(fontSize: 6.5)), pw.Text("FSTC", style: const pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold)) ]),
+        ],
+      ),
+    );
+  }
+  return pw.Container(
+    width: 153, 
+    height: 243, 
+    padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 10), 
+    decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
+    child: pw.Column(
+      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+      children:[
+        pw.Row(children:[ pdfLogoWidget(logo, 22), pw.SizedBox(width: 5), pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children:[ pw.Text("FSTC JALINGO", style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)), pw.Text("STUDENT IDENTITY CARD", style: const pw.TextStyle(fontSize: 5, color: PdfColors.grey700)), ]))]),
+        pw.Divider(color: PdfColors.green900, thickness: 1, height: 4),
+        pw.Center(child: pdfStudentPhotoWidget(photo, s.name, 56)),
+        pw.Column(
+          children: [
+            pw.Text(s.name, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold), textAlign: pw.TextAlign.center),
+            pw.SizedBox(height: 3),
+            pw.Text(s.admissionNo, style: const pw.TextStyle(fontSize: 8)),
+            pw.SizedBox(height: 3),
+            pw.Text(s.gender, style: const pw.TextStyle(fontSize: 8)),
+            pw.SizedBox(height: 3),
+            pw.Text("Valid Till: ${expiryForStudent(s)}", style: const pw.TextStyle(fontSize: 7.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey800)),
+          ],
         ),
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
-            child: Card(
-              elevation: 8,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              child: Padding(
-                padding: const EdgeInsets.all(28.0),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.school, size: 64, color: Color(0xFF0F5B2E)),
-                    const SizedBox(height: 12),
-                    const Text('FSTC JALINGO', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF0F5B2E))),
-                    const Text('School Portal & AI Automation Suite', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                    const SizedBox(height: 24),
-                    DropdownButtonFormField<String>(
-                      value: _selectedRole,
-                      decoration: const InputDecoration(labelText: 'Access Role', border: OutlineInputBorder()),
-                      items: ['Admin', 'Principal', 'VP Curriculum', 'Teacher']
-                          .map((role) => DropdownMenuItem(value: role, child: Text(role)))
-                          .toList(),
-                      onChanged: (val) => setState(() => _selectedRole = val!),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(controller: _usernameController, decoration: const InputDecoration(labelText: 'Username / ID', border: OutlineInputBorder())),
-                    const SizedBox(height: 16),
-                    TextField(controller: _passwordController, obscureText: true, decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder())),
-                    const SizedBox(height: 24),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E), padding: const EdgeInsets.symmetric(vertical: 14)),
-                        onPressed: _isLoading ? null : _login,
-                        child: _isLoading ? const CircularProgressIndicator(color: Colors.white) : const Text('Secure Login', style: TextStyle(color: Colors.white, fontSize: 16)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+        pw.Divider(color: PdfColors.grey300, thickness: 0.5, height: 4),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children:[ pw.Text("Sign: _________", style: const pw.TextStyle(fontSize: 6.5)), pw.Container() ]),
+      ],
+    ),
+  );
+}
+
+pw.Widget buildIdCardBack(Student s, [pw.MemoryImage? logo]){
+  if(schoolIdCardStyle == IdCardStyle.horizontal){
+    return pw.Container(
+      width: 243, 
+      height: 153, 
+      padding: const pw.EdgeInsets.all(10), 
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
+      child: pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: pw.CrossAxisAlignment.center,
+        children:[
+          pw.Expanded(
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start, 
+              mainAxisAlignment: pw.MainAxisAlignment.center,
+              children:[
+                pw.Text("SCAN FOR ATTENDANCE", style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
+                pw.SizedBox(height: 4),
+                pw.Text("1. Wear ID at all times.", style: const pw.TextStyle(fontSize: 6.5)),
+                pw.SizedBox(height: 2),
+                pw.Text("2. If lost, report to Admin.", style: const pw.TextStyle(fontSize: 6.5)),
+                pw.SizedBox(height: 2),
+                pw.Text("3. Card is not transferable.", style: const pw.TextStyle(fontSize: 6.5)),
+                pw.SizedBox(height: 6),
+                pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold, color: PdfColors.grey900)),
+                pw.SizedBox(height: 2),
+                pw.Text("FSTC Jalingo", style: const pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold)),
+              ],
             ),
           ),
+          pw.SizedBox(width: 8),
+          pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: s.admissionNo, width: 72, height: 72),
+        ],
+      ),
+    );
+  }
+  return pw.Container(
+    width: 153, 
+    height: 243, 
+    padding: const pw.EdgeInsets.all(10), 
+    decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
+    child: pw.Column(
+      mainAxisAlignment: pw.MainAxisAlignment.center,
+      crossAxisAlignment: pw.CrossAxisAlignment.center,
+      children:[
+        pw.Text("SCAN FOR ATTENDANCE", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
+        pw.SizedBox(height: 8),
+        pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: s.admissionNo, width: 75, height: 75),
+        pw.SizedBox(height: 10),
+        pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text("1. Wear ID at all times.", style: const pw.TextStyle(fontSize: 6)),
+            pw.SizedBox(height: 2),
+            pw.Text("2. If lost, report to Admin.", style: const pw.TextStyle(fontSize: 6)),
+            pw.SizedBox(height: 2),
+            pw.Text("3. Card is not transferable.", style: const pw.TextStyle(fontSize: 6)),
+          ],
         ),
-      ),
-    );
-  }
+        pw.SizedBox(height: 10),
+        pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: PdfColors.grey900), textAlign: pw.TextAlign.center),
+        pw.SizedBox(height: 2),
+        pw.Text("FSTC Jalingo", style: const pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold)),
+      ],
+    ),
+  );
 }
 
-// ==========================================
-// DASHBOARD CONTAINER
-// ==========================================
-class DashboardScreen extends StatefulWidget {
-  final String userRole;
-  final String username;
-
-  const DashboardScreen({super.key, required this.userRole, required this.username});
-
-  @override
-  State<DashboardScreen> createState() => _DashboardScreenState();
+pw.Page buildIdCardPdfPage(Student s, [pw.MemoryImage? logo, pw.MemoryImage? photo]){ 
+  final format = schoolIdCardStyle == IdCardStyle.horizontal
+      ? const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm)
+      : const PdfPageFormat(53.98 * PdfPageFormat.mm, 85.6 * PdfPageFormat.mm);
+  return pw.Page(
+    pageFormat: format, 
+    margin: pw.EdgeInsets.zero, 
+    build: (ctx) => buildIdCardFront(s, logo, photo)
+  ); 
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
-  int _currentIndex = 0;
-  String openRouterApiKey = "";
+pw.Page buildIdCardBackPdfPage(Student s, [pw.MemoryImage? logo]){ 
+  final format = schoolIdCardStyle == IdCardStyle.horizontal
+      ? const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm)
+      : const PdfPageFormat(53.98 * PdfPageFormat.mm, 85.6 * PdfPageFormat.mm);
+  return pw.Page(
+    pageFormat: format, 
+    margin: pw.EdgeInsets.zero, 
+    build: (ctx) => buildIdCardBack(s, logo)
+  ); 
+}
 
-  @override
-  void initState() {
-    super.initState();
-    _loadSettings();
+Future<void> printOneIdCard(Student s) async { 
+  final logo=await loadLogoForPdf(); 
+  final photo = await loadStudentPhotoForPdf(s.photoPath); 
+  final pdf = pw.Document(); 
+  pdf.addPage(buildIdCardPdfPage(s, logo, photo)); 
+  pdf.addPage(buildIdCardBackPdfPage(s, logo)); 
+  final format = schoolIdCardStyle == IdCardStyle.horizontal
+      ? const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm)
+      : const PdfPageFormat(53.98 * PdfPageFormat.mm, 85.6 * PdfPageFormat.mm);
+  await Printing.layoutPdf(
+    onLayout: (f) async => pdf.save(), 
+    name: "ID_${s.name}",
+    format: format,
+    dynamicLayout: false,
+  ); 
+}
+
+Future<void> shareOneIdCardPdf(Student s) async { 
+  final logo=await loadLogoForPdf(); 
+  final photo = await loadStudentPhotoForPdf(s.photoPath); 
+  final pdf = pw.Document(); 
+  pdf.addPage(buildIdCardPdfPage(s, logo, photo)); 
+  pdf.addPage(buildIdCardBackPdfPage(s, logo)); 
+  final bytes = await pdf.save(); 
+  final dir = await getTemporaryDirectory(); 
+  final f = File('${dir.path}/ID_${s.name.replaceAll(' ','_')}.pdf'); 
+  await f.writeAsBytes(bytes); 
+  await Share.shareXFiles([XFile(f.path)], text: "ID Card - ${s.name} - ${s.admissionNo}"); 
+}
+
+Future<void> printAllIdCardsInClass(String cls) async {
+  final logo=await loadLogoForPdf();
+  final pdf = pw.Document(); final students = schoolStudents.where((s)=> cls=='All' ? true : s.studentClass==cls).toList();
+  for(var st in students){ final photo = await loadStudentPhotoForPdf(st.photoPath); pdf.addPage(buildIdCardPdfPage(st, logo, photo)); pdf.addPage(buildIdCardBackPdfPage(st, logo)); }
+  final format = schoolIdCardStyle == IdCardStyle.horizontal
+      ? const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm)
+      : const PdfPageFormat(53.98 * PdfPageFormat.mm, 85.6 * PdfPageFormat.mm);
+  await Printing.layoutPdf(
+    onLayout: (f) async => pdf.save(), 
+    name: "ID_Cards_$cls",
+    format: format,
+    dynamicLayout: false,
+  );
+}
+
+Future<void> shareAllIdCardsPdf(String cls) async {
+  final logo=await loadLogoForPdf();
+  final pdf = pw.Document(); final students = schoolStudents.where((s)=> cls=='All' ? true : s.studentClass==cls).toList();
+  for(var st in students){ final photo = await loadStudentPhotoForPdf(st.photoPath); pdf.addPage(buildIdCardPdfPage(st, logo, photo)); pdf.addPage(buildIdCardBackPdfPage(st, logo)); }
+  final bytes = await pdf.save(); final dir = await getTemporaryDirectory(); final f = File('${dir.path}/ID_Cards_$cls.pdf'); await f.writeAsBytes(bytes); await Share.shareXFiles([XFile(f.path)], text: "ID Cards - $cls");
+}
+
+Future<File> exportResultsToExcel(String cls) async {
+  var excel=Excel.createExcel(); Sheet sheet=excel['Results $cls'];
+  sheet.appendRow([TextCellValue('Name'),TextCellValue('Admission'),TextCellValue('Class'),TextCellValue('Total'),TextCellValue('Average'),TextCellValue('Position')]);
+  final students=schoolStudents.where((s)=>s.studentClass==cls).toList();
+  for(var s in students){ 
+    final scores = resultScores[s.admissionNo] ?? {};
+    final hasScores = scores.isNotEmpty;
+    sheet.appendRow([
+      TextCellValue(s.name),
+      TextCellValue(s.admissionNo),
+      TextCellValue(s.studentClass),
+      hasScores ? IntCellValue(totalForStudent(s.admissionNo)) : TextCellValue('-'),
+      hasScores ? DoubleCellValue(avgForStudent(s.admissionNo)) : TextCellValue('-'),
+      hasScores ? TextCellValue(positionSuffix(positionForStudent(s))) : TextCellValue('-')
+    ]); 
   }
+  final dir=await getTemporaryDirectory(); final f=File('${dir.path}/Results_$cls.xlsx'); await f.writeAsBytes(excel.encode()!); return f;
+}
 
-  void _loadSettings() async {
-    final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      openRouterApiKey = prefs.getString('openrouter_api_key') ?? '';
+Future<File> exportAttendanceToExcel(String dateKey, String cls) async {
+  var excel=Excel.createExcel(); Sheet sheet=excel['Attendance'];
+  sheet.appendRow([TextCellValue('Date'),TextCellValue('Class'),TextCellValue('Name'),TextCellValue('Admission'),TextCellValue('Status')]);
+  final key="${dateKey}_$cls"; final present=attendanceMap[key]??[];
+  final students=schoolStudents.where((s)=>s.studentClass==cls).toList();
+  for(var s in students){ sheet.appendRow([TextCellValue(dateKey),TextCellValue(cls),TextCellValue(s.name),TextCellValue(s.admissionNo),TextCellValue(present.contains(s.admissionNo)?'Present':'Absent')]); }
+  final dir=await getTemporaryDirectory(); final f=File('${dir.path}/Attendance_${cls}_$dateKey.xlsx'); await f.writeAsBytes(excel.encode()!); return f;
+}
+
+Future<void> saveSchoolDataOffline() async {
+  final p=await SharedPreferences.getInstance();
+  await p.setStringList('schoolClasses', schoolClasses); 
+  await p.setStringList('schoolSubjects', schoolSubjects); 
+  await p.setString('schoolTerm', currentTerm); 
+  await p.setString('schoolSession', currentSession);
+  await p.setString('idCardValidTill', idCardValidTill);
+  await p.setString('schoolEmergencyNumber', schoolEmergencyNumber);
+  await p.setString('idCardStyle', schoolIdCardStyle==IdCardStyle.vertical?'vertical':'horizontal');
+  await p.setStringList('schoolStudents', schoolStudents.map((s)=>jsonEncode({'name':s.name,'adm':s.admissionNo,'cls':s.studentClass,'gender':s.gender,'phone':s.parentPhone,'note':s.teacherNote,'remark':s.teacherRemark,'photo':s.photoPath,'ctComment':s.classTeacherComment,'prComment':s.principalComment})).toList());
+  await p.setString('resultScores', jsonEncode(resultScores));
+  try {
+    await FirebaseFirestore.instance.collection('school_config').doc('classes_and_subjects').set({
+      'classes': schoolClasses,
+      'subjects': schoolSubjects,
     });
-  }
 
-  @override
-  Widget build(BuildContext context) {
-    final List<Widget> pages = [
-      StudentsTab(userRole: widget.userRole, apiKey: openRouterApiKey),
-      const AttendanceTab(),
-      const ResultsReportTab(),
-      AiLessonPlanTab(apiKey: openRouterApiKey), // Fixed instantiation
-      if (widget.userRole == 'Admin' || widget.userRole == 'Principal')
-        AdminSettingsTab(currentApiKey: openRouterApiKey, onKeySaved: _loadSettings),
-    ];
-
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0F5B2E),
-        title: Text('FSTC Jalingo Portal [${widget.userRole}]'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.logout),
-            onPressed: () => Navigator.pushReplacement(context, MaterialPageRoute(builder: (context) => const LoginScreen())),
-          )
-        ],
-      ),
-      body: pages[_currentIndex],
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _currentIndex > pages.length - 1 ? 0 : _currentIndex,
-        selectedItemColor: const Color(0xFF0F5B2E),
-        unselectedItemColor: Colors.grey,
-        type: BottomNavigationBarType.fixed,
-        onTap: (index) => setState(() => _currentIndex = index),
-        items: [
-          const BottomNavigationBarItem(icon: Icon(Icons.people), label: 'Students'),
-          const BottomNavigationBarItem(icon: Icon(Icons.how_to_reg), label: 'Attendance'),
-          const BottomNavigationBarItem(icon: Icon(Icons.assessment), label: 'Results & PDF'),
-          const BottomNavigationBarItem(icon: Icon(Icons.psychology), label: 'AI Suite'),
-          if (widget.userRole == 'Admin' || widget.userRole == 'Principal')
-            const BottomNavigationBarItem(icon: Icon(Icons.settings), label: 'Settings'),
-        ],
-      ),
-    );
-  }
+    for (var s in schoolStudents) {
+      await FirebaseFirestore.instance.collection('school_students').doc(s.admissionNo.replaceAll('/', '_')).set({
+        'name': s.name, 'admissionNo': s.admissionNo, 'studentClass': s.studentClass,
+        'gender': s.gender, 'parentPhone': s.parentPhone, 'photoPath': s.photoPath,
+        'classTeacherComment': s.classTeacherComment, 'principalComment': s.principalComment
+      });
+    }
+    await FirebaseFirestore.instance.collection('school_results').doc('term_scores').set(Map<String, dynamic>.from(resultScores));
+  } catch(e){}
 }
 
-// ==========================================
-// ADMIN SETTINGS TAB
-// ==========================================
-class AdminSettingsTab extends StatefulWidget {
-  final String currentApiKey;
-  final VoidCallback onKeySaved;
+Future<void> loadSchoolDataOffline() async {
+  final p=await SharedPreferences.getInstance();
+  final c=p.getStringList('schoolClasses'); if(c!=null&&c.isNotEmpty) schoolClasses=c;
+  final s=p.getStringList('schoolSubjects'); if(s!=null&&s.isNotEmpty) schoolSubjects=s;
+  currentTerm=p.getString('schoolTerm')??currentTerm; currentSession=p.getString('schoolSession')??currentSession;
+  idCardValidTill=p.getString('idCardValidTill')??'June 2028';
+  schoolEmergencyNumber=p.getString('schoolEmergencyNumber')??'0800 000 0000';
+  
+  String? styleStr = p.getString('idCardStyle');
+  if(styleStr == 'horizontal') {
+    schoolIdCardStyle = IdCardStyle.horizontal;
+  } else {
+    schoolIdCardStyle = IdCardStyle.vertical;
+  }
 
-  const AdminSettingsTab({super.key, required this.currentApiKey, required this.onKeySaved});
+  final stu=p.getStringList('schoolStudents');
+  if(stu!=null&&stu.isNotEmpty){ schoolStudents=stu.map((e){ final m=jsonDecode(e); return Student(name:m['name'],admissionNo:m['adm'],studentClass:m['cls'],gender:m['gender']??'Male',parentPhone:m['phone']??'',teacherNote:m['note']??'',teacherRemark:m['remark']??'',photoPath:m['photo'],classTeacherComment:m['ctComment']??'',principalComment:m['prComment']??''); }).toList(); }
+  final res=p.getString('resultScores'); if(res!=null&&res.isNotEmpty){ try{ final d=jsonDecode(res) as Map<String,dynamic>; resultScores=d.map((k,v){ final inner=(v as Map<String,dynamic>).map((sk,sv)=>MapEntry(sk,(sv as List).map((e)=>(e as num).toInt()).toList())); return MapEntry(k,inner); }); }catch(e){} }
+  
+  try {
+    final configSnap = await FirebaseFirestore.instance.collection('school_config').doc('classes_and_subjects').get();
+    if (configSnap.exists && configSnap.data() != null) {
+      final data = configSnap.data()!;
+      if (data['classes'] != null) {
+        schoolClasses = List<String>.from(data['classes']);
+      }
+      if (data['subjects'] != null) {
+        schoolSubjects = List<String>.from(data['subjects']);
+      }
+    }
 
-  @override
-  State<AdminSettingsTab> createState() => _AdminSettingsTabState();
+    final snapStu = await FirebaseFirestore.instance.collection('school_students').get();
+    if (snapStu.docs.isNotEmpty) {
+      final cloudStudents = snapStu.docs.map((d){
+        final m = d.data();
+        return Student(name: m['name'] ?? '', admissionNo: m['admissionNo'] ?? '', studentClass: m['studentClass'] ?? '', gender: m['gender'] ?? 'Male', parentPhone: m['parentPhone'] ?? '', photoPath: m['photoPath'], classTeacherComment: m['classTeacherComment'] ?? '', principalComment: m['principalComment'] ?? '');
+      }).toList();
+      
+      for(var cs in cloudStudents) {
+        if(!schoolStudents.any((loc) => loc.admissionNo == cs.admissionNo)) {
+          schoolStudents.add(cs);
+        }
+      }
+    }
+    final snapRes = await FirebaseFirestore.instance.collection('school_results').doc('term_scores').get();
+    if (snapRes.exists && snapRes.data() != null) {
+      final d = snapRes.data() as Map<String, dynamic>;
+      resultScores = d.map((k,v){ final inner=(v as Map<String,dynamic>).map((sk,sv)=>MapEntry(sk,(sv as List).map((e)=>(e as num).toInt()).toList())); return MapEntry(k,inner); });
+    }
+  } catch(e){}
 }
 
-class _AdminSettingsTabState extends State<AdminSettingsTab> {
-  late final TextEditingController _keyController;
+Future<void> saveAttendanceOffline() async { final p=await SharedPreferences.getInstance(); await p.setString('attendanceMap', jsonEncode(attendanceMap)); await p.setStringList('pendingSync', pendingSyncAttendance.map((e)=>jsonEncode(e)).toList()); }
 
-  @override
-  void initState() {
-    super.initState();
-    _keyController = TextEditingController(text: widget.currentApiKey);
-  }
-
-  void _saveKey() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('openrouter_api_key', _keyController.text.trim());
-    widget.onKeySaved();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('OpenRouter API Key saved successfully!'), backgroundColor: Colors.green),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(16.0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text('Administrative Portal Configurations', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 12),
-          const Text('Configure OpenRouter API credentials dynamically for AI lesson plans and student advisory models.'),
-          const SizedBox(height: 20),
-          TextField(
-            controller: _keyController,
-            decoration: const InputDecoration(labelText: 'OpenRouter API Key', border: OutlineInputBorder(), hintText: 'sk-or-v1-...'),
-            obscureText: true,
-          ),
-          const SizedBox(height: 16),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E), padding: const EdgeInsets.all(14)),
-            onPressed: _saveKey,
-            child: const Text('Save API Key', style: TextStyle(color: Colors.white, fontSize: 16)),
-          ),
-        ],
-      ),
-    );
-  }
+Future<void> loadAttendanceOffline() async {
+  final p=await SharedPreferences.getInstance(); final a=p.getString('attendanceMap'); if(a!=null&&a.isNotEmpty){ try{ final d=jsonDecode(a) as Map<String,dynamic>; attendanceMap=d.map((k,v)=>MapEntry(k,(v as List).map((e)=>e.toString()).toList())); }catch(e){} }
+  final pen=p.getStringList('pendingSync'); if(pen!=null){ pendingSyncAttendance=pen.map((e)=>Map<String,dynamic>.from(jsonDecode(e))).toList(); }
 }
+
+Future<int> syncAttendanceToFirebase() async {
+  if(pendingSyncAttendance.isEmpty) return 0; int synced=0;
+  try{ 
+    for(var item in List.from(pendingSyncAttendance)){ 
+      final docId="${item['date']}_${item['class']}_${item['adm']}".replaceAll('/','-'); 
+      await FirebaseFirestore.instance.collection('school_attendance').doc(docId).set({...item,'timestamp':FieldValue.serverTimestamp()}); 
+      pendingSyncAttendance.remove(item); 
+      synced++; 
+    } 
+    await saveAttendanceOffline(); 
+  }catch(e){} 
+  return synced;
+}
+
+class SchoolApp extends StatelessWidget { const SchoolApp({super.key}); @override Widget build(BuildContext context){ return MaterialApp(title:'FSTC Jalingo', debugShowCheckedModeBanner:false, theme:ThemeData(primarySwatch:Colors.green, useMaterial3:false), home:const LoginScreen()); } }
