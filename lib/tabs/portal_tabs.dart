@@ -239,7 +239,9 @@ class ResultsReportTab extends StatelessWidget {
         },
       ),
     );
-    await Printing.layoutPdf(onPdfAction: (format) async => pdf.save());
+    await Printing.layoutPdf(
+      onLayout: (PdfPageFormat format) async => pdf.save(),
+    );
   }
 
   void _sendWhatsApp(BuildContext context) async {
@@ -247,6 +249,7 @@ class ResultsReportTab extends StatelessWidget {
     if (await canLaunchUrl(url)) {
       await launchUrl(url, mode: LaunchMode.externalApplication);
     } else {
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not launch WhatsApp')));
     }
   }
@@ -281,4 +284,3 @@ class ResultsReportTab extends StatelessWidget {
     );
   }
 }
-
