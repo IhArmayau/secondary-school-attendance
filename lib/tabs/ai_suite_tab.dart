@@ -7,6 +7,10 @@ import 'package:http/http.dart' as http;
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import '../models/student.dart';
 import '../main.dart';
 
@@ -22,7 +26,7 @@ String cleanAiText(String text) {
       .trim();
 }
 
-// ================= PROFESSIONAL AI BADGE - ALWAYS ACTIVATED, NO WARNING =================
+// ================= PROFESSIONAL AI BADGE =================
 Widget aiActivatedBadge() {
   return Container(
     width: double.infinity,
@@ -37,7 +41,7 @@ Widget aiActivatedBadge() {
   );
 }
 
-// ================= SLIDES HELPER - WITH SCHOOL LOGO =================
+// ================= SLIDES HELPER =================
 List<String> splitIntoSlides(String text) {
   final rawLines = text.split('\n');
   List<String> slides = [];
@@ -61,27 +65,116 @@ List<String> splitIntoSlides(String text) {
   return slides;
 }
 
-String slidesToPrintableText(String title, List<String> slides) {
-  final buf = StringBuffer();
-  buf.writeln("FEDERAL SCIENCE AND TECHNICAL COLLEGE, JALINGO");
-  buf.writeln("FSTC JALINGO - SLIDES");
-  buf.writeln(title);
-  buf.writeln("Total Slides: ${slides.length}");
-  buf.writeln("========================================");
-  for (int i = 0; i < slides.length; i++) {
-    buf.writeln("\n--- SLIDE ${i + 1} / ${slides.length} ---");
-    buf.writeln(slides[i]);
-    buf.writeln("\n[ Page Break - Print Next Slide ]");
-  }
-  buf.writeln("\n© FSTC Jalingo");
-  return buf.toString();
-}
-
 Widget _schoolLogoSmall({double size = 36}) {
   return ClipOval(
     child: Image.asset(appLogo, width: size, height: size, fit: BoxFit.cover,
       errorBuilder: (c, e, s) => Container(width: size, height: size, decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white), child: const Center(child: Text("FSTC", style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF0F5B2E)))))),
   );
+}
+
+// ================= NEW: REAL SLIDES PDF - LANDSCAPE, 1 SLIDE = 1 PAGE =================
+Future<pw.MemoryImage?> _loadLogoForSlidesPdf() async {
+  try {
+    final data = await rootBundle.load(appLogo);
+    return pw.MemoryImage(data.buffer.asUint8List());
+  } catch (e) { return null; }
+}
+
+String _slideTitle(String slideText, int index) {
+  final lines = slideText.split('\n').where((l) => l.trim().isNotEmpty).toList();
+  if (lines.isEmpty) return "Slide ${index + 1}";
+  String first = lines.first.trim();
+  if (first.length > 70) first = first.substring(0, 70);
+  return first;
+}
+
+String _slideBody(String slideText) {
+  final lines = slideText.split('\n').where((l) => l.trim().isNotEmpty).toList();
+  if (lines.length <= 1) return slideText;
+  return lines.sublist(1).join('\n');
+}
+
+Future<File> makeSlidesPdfFile(String title, List<String> slides) async {
+  final logo = await _loadLogoForSlidesPdf();
+  final pdf = pw.Document();
+  final cleanTitle = cleanAiText(title).replaceAll(RegExp(r'[^A-Za-z0-9 ]'), '').trim();
+  for (int i = 0; i < slides.length; i++) {
+    final slideText = cleanAiText(slides[i]);
+    final sTitle = _slideTitle(slideText, i);
+    final sBody = _slideBody(slideText);
+    pdf.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4.landscape,
+        margin: const pw.EdgeInsets.all(28),
+        build: (ctx) {
+          return pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              // Header
+              pw.Row(
+                children: [
+                  if (logo != null)
+                    pw.Container(width: 42, height: 42, decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, border: pw.Border.all(color: PdfColors.green900, width: 1)), child: pw.ClipOval(child: pw.Image(logo, width: 42, height: 42, fit: pw.BoxFit.cover)))
+                  else
+                    pw.Container(width: 42, height: 42, decoration: pw.BoxDecoration(shape: pw.BoxShape.circle, border: pw.Border.all(color: PdfColors.green900)), child: pw.Center(child: pw.Text("FSTC", style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)))),
+                  pw.SizedBox(width: 10),
+                  pw.Expanded(
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        pw.Text("FEDERAL SCIENCE AND TECHNICAL COLLEGE, JALINGO", style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
+                        pw.Text(cleanAiText(title), style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+                      ],
+                    ),
+                  ),
+                  pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 6), decoration: pw.BoxDecoration(color: PdfColors.green900, borderRadius: pw.BorderRadius.circular(12)), child: pw.Text("SLIDE ${i + 1} / ${slides.length}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.white))),
+                ],
+              ),
+              pw.Divider(thickness: 2, color: PdfColors.green900),
+              pw.SizedBox(height: 14),
+              // Slide Title - BIG
+              pw.Text(sTitle, style: pw.TextStyle(fontSize: 28, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
+              pw.SizedBox(height: 12),
+              // Slide Body - BIG, readable in class
+              pw.Expanded(child: pw.Text(sBody, style: const pw.TextStyle(fontSize: 18, height: 1.5))),
+              pw.Divider(color: PdfColors.grey300),
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Text("FSTC JALINGO  •  Excellence in Science & Technology", style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700, fontWeight: pw.FontWeight.bold)),
+                  pw.Text("Slide ${i + 1} of ${slides.length}", style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+  final bytes = await pdf.save();
+  final dir = await getTemporaryDirectory();
+  final safeName = cleanTitle.isEmpty ? "Slides" : cleanTitle.replaceAll(' ', '_');
+  final f = File('${dir.path}/SLIDES_${safeName}_${DateTime.now().millisecondsSinceEpoch}.pdf');
+  await f.writeAsBytes(bytes);
+  return f;
+}
+
+Future<void> shareSlidesAsPdf(BuildContext context, String title, String fullText) async {
+  try {
+    final slides = splitIntoSlides(cleanAiText(fullText));
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Creating Slides PDF... Please wait")));
+    final file = await makeSlidesPdfFile(title, slides);
+    await Share.shareXFiles([XFile(file.path)], text: "FSTC JALINGO - SLIDES\n$title\nTotal Slides: ${slides.length}", subject: "Slides - $title");
+  } catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Could not create Slides PDF: $e")));
+  }
+}
+
+Future<void> printSlidesAsPdf(String title, String fullText) async {
+  final slides = splitIntoSlides(cleanAiText(fullText));
+  final file = await makeSlidesPdfFile(title, slides);
+  final bytes = await file.readAsBytes();
+  await Printing.layoutPdf(onLayout: (format) async => bytes, name: "SLIDES - $title", format: PdfPageFormat.a4.landscape);
 }
 
 void showSlidesViewer(BuildContext context, String title, String fullText) {
@@ -166,11 +259,26 @@ void showSlidesViewer(BuildContext context, String title, String fullText) {
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                  child: Row(children: [
-                    Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy All"), onPressed: () { Clipboard.setData(ClipboardData(text: fullText)); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })),
-                    const SizedBox(width: 8),
-                    Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share / Print Slides", style: TextStyle(color: Colors.white)), onPressed: () { Share.share(slidesToPrintableText(title, slides), subject: "Slides - $title"); })),
-                  ]),
+                  child: Column(
+                    children: [
+                      Row(children: [
+                        Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy All"), onPressed: () { Clipboard.setData(ClipboardData(text: fullText)); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })),
+                        const SizedBox(width: 8),
+                        Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.print), label: const Text("Print Slides"), onPressed: () async { await printSlidesAsPdf(title, fullText); })),
+                      ]),
+                      const SizedBox(height: 8),
+                      // FIXED: Now shares REAL Slide PDF, not text note
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), padding: const EdgeInsets.symmetric(vertical: 13)),
+                          icon: const Icon(Icons.picture_as_pdf, color: Colors.white),
+                          label: const Text("SHARE SLIDES AS PDF TO WHATSAPP", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+                          onPressed: () async { await shareSlidesAsPdf(context, title, fullText); },
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -263,7 +371,6 @@ class _AiLessonPlanTabState extends State<AiLessonPlanTab> {
     setState(fn);
   }
 
-  // MULTI-PAGE SCAN - 1 page or many pages
   Future<void> _scanTextbookWithOcr() async {
     final picker = ImagePicker();
     final choice = await showDialog<String>(
@@ -450,7 +557,7 @@ Teacher summarizes lesson and corrects learners' notes.""";
   }
 }
 
-// ================= LESSON NOTE TAB - NOW WITH MULTI-PAGE SCAN =================
+// ================= LESSON NOTE TAB =================
 class AiLessonNoteTab extends StatefulWidget {
   const AiLessonNoteTab({super.key});
   @override
@@ -486,7 +593,6 @@ class _AiLessonNoteTabState extends State<AiLessonNoteTab> {
     setState(fn);
   }
 
-  // MULTI-PAGE SCAN - SAME AS LESSON PLAN
   Future<void> _scanTextbookWithOcr() async {
     final picker = ImagePicker();
     final choice = await showDialog<String>(
