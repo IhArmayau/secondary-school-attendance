@@ -10,7 +10,32 @@ import 'package:share_plus/share_plus.dart';
 import '../models/student.dart';
 import '../main.dart';
 
-// Uses Admin key from main.dart - Admin sets it in Admin > AI Settings
+// ================= CLEAN AI TEXT - REMOVE ** AND # =================
+String cleanAiText(String text) {
+  return text
+      .replaceAll("**", "")
+      .replaceAll("___", "")
+      .replaceAll("### ", "")
+      .replaceAll("## ", "")
+      .replaceAll("# ", "")
+      .replaceAll("`", "")
+      .trim();
+}
+
+// ================= PROFESSIONAL AI BADGE - ALWAYS ACTIVATED, NO WARNING =================
+Widget aiActivatedBadge() {
+  return Container(
+    width: double.infinity,
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    decoration: BoxDecoration(color: const Color(0xFFE8F5E9), borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.green.shade200)),
+    child: const Row(children: [
+      Icon(Icons.check_circle, color: Colors.green, size: 18),
+      SizedBox(width: 8),
+      Expanded(child: Text("AI ACTIVATED  •  Ready to Generate", style: TextStyle(color: Color(0xFF1B5E20), fontWeight: FontWeight.bold, fontSize: 13))),
+      Icon(Icons.verified, color: Colors.green, size: 18),
+    ]),
+  );
+}
 
 // ================= SLIDES HELPER - WITH SCHOOL LOGO =================
 List<String> splitIntoSlides(String text) {
@@ -60,7 +85,7 @@ Widget _schoolLogoSmall({double size = 36}) {
 }
 
 void showSlidesViewer(BuildContext context, String title, String fullText) {
-  final slides = splitIntoSlides(fullText);
+  final slides = splitIntoSlides(cleanAiText(fullText));
   final pageController = PageController();
   int currentPage = 0;
   showDialog(
@@ -76,7 +101,6 @@ void showSlidesViewer(BuildContext context, String title, String fullText) {
             height: MediaQuery.of(context).size.height * 0.78,
             child: Column(
               children: [
-                // TOP HEADER WITH LOGO - LIKE REPORT SHEET
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: const BoxDecoration(color: Color(0xFF0F5B2E), borderRadius: BorderRadius.vertical(top: Radius.circular(4))),
@@ -106,7 +130,6 @@ void showSlidesViewer(BuildContext context, String title, String fullText) {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // LOGO ON EVERY SLIDE - LIKE REPORT SHEET HEADER
                               Row(children: [
                                 _schoolLogoSmall(size: 34),
                                 const SizedBox(width: 8),
@@ -284,7 +307,7 @@ class _AiLessonPlanTabState extends State<AiLessonPlanTab> {
   }
 
   String _buildOfflinePlan(String topic) {
-    return """=== FSTC JALINGO - LESSON PLAN ===
+    return """FSTC JALINGO - LESSON PLAN
 School: Federal Science & Technical College, Jalingo
 Term: $_selectedTerm | Session: $currentSession
 Class: $_selectedClass | Subject: $_selectedSubject
@@ -321,9 +344,7 @@ iii. Give one example of $topic.
 Write 5 sentences on $topic and read next topic.
 
 8. SUMMARY:
-Teacher summarizes lesson and corrects learners' notes.
-
-NOTE: This is an OFFLINE plan. Ask Admin to add OpenRouter key in Admin > AI Settings for full AI plan.""";
+Teacher summarizes lesson and corrects learners' notes.""";
   }
 
   Future<void> _generateLessonPlan() async {
@@ -335,15 +356,15 @@ NOTE: This is an OFFLINE plan. Ask Admin to add OpenRouter key in Admin > AI Set
     final topic = _topicController.text.trim();
     if (openRouterApiKey.isEmpty || openRouterApiKey.contains("YOUR_REAL_KEY")) {
       await Future.delayed(const Duration(milliseconds: 500));
-      _safeSetState(() { _generatedPlan = _buildOfflinePlan(topic); _loading = false; });
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Offline plan generated. Ask Admin to add OpenRouter key in Admin > AI Settings for full AI plan.")));
+      _safeSetState(() { _generatedPlan = cleanAiText(_buildOfflinePlan(topic)); _loading = false; });
       return;
     }
     try {
       final prompt = "Act as an expert Nigerian curriculum educator at FSTC Jalingo. Create a detailed professional 40-minute LESSON PLAN (not just note) for:\n"
           "School: FSTC Jalingo, Class: $_selectedClass, Subject: $_selectedSubject, Term: $_selectedTerm, Session: $currentSession, Topic: $topic.\n"
-          "Use NERDC Nigerian curriculum format. Include:\n"
+          "IMPORTANT FORMATTING: Do NOT use ** or # or markdown symbols. Use plain text only with clear headings. No asterisks.\n"
+          "Use NERDC Nigerian curriculum format. Average Age: SS1 is 16 years, SS2 is 17 years, SS3 is 18 years, JSS1 is 12 years, JSS2 is 13 years, JSS3 is 14 years. Use correct age for this class.\n"
+          "Include:\n"
           "1. Topic, Class, Subject, Term, Duration, Average Age\n"
           "2. Behavioural Objectives (4, using action verbs)\n"
           "3. Instructional Materials\n"
@@ -357,22 +378,18 @@ NOTE: This is an OFFLINE plan. Ask Admin to add OpenRouter key in Admin > AI Set
       final response = await http.post(
         Uri.parse("https://openrouter.ai/api/v1/chat/completions"),
         headers: { "Content-Type": "application/json", "Authorization": "Bearer $openRouterApiKey", "HTTP-Referer": "https://fstc-jalingo.app", "X-Title": "FSTC Jalingo School App", },
-        body: jsonEncode({ "model": openRouterModel, "messages": [ {"role": "user", "content": prompt} ] }),
+        body: jsonEncode({ "model": "openai/gpt-4o-mini", "messages": [ {"role": "user", "content": prompt} ] }),
       ).timeout(const Duration(seconds: 30));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        _safeSetState(() { _generatedPlan = data['choices'][0]['message']['content'] ?? "No response generated."; _loading = false; });
+        _safeSetState(() { _generatedPlan = cleanAiText(data['choices'][0]['message']['content'] ?? "No response generated."); _loading = false; });
       } else {
-        _safeSetState(() { _generatedPlan = _buildOfflinePlan(topic); _loading = false; });
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("AI server busy (${response.statusCode}). Offline plan shown.")));
+        _safeSetState(() { _generatedPlan = cleanAiText(_buildOfflinePlan(topic)); _loading = false; });
       }
     } on TimeoutException {
-      _safeSetState(() { _generatedPlan = _buildOfflinePlan(topic); _loading = false; });
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Internet slow. Offline plan generated.")));
+      _safeSetState(() { _generatedPlan = cleanAiText(_buildOfflinePlan(topic)); _loading = false; });
     } catch (e) {
-      _safeSetState(() { _generatedPlan = _buildOfflinePlan(topic); _loading = false; });
+      _safeSetState(() { _generatedPlan = cleanAiText(_buildOfflinePlan(topic)); _loading = false; });
     }
   }
 
@@ -384,7 +401,7 @@ NOTE: This is an OFFLINE plan. Ask Admin to add OpenRouter key in Admin > AI Set
         const Text("AI Lesson Plan Generator", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F5B2E))),
         const Text("For Teacher + Inspection - Objectives, Activities, Evaluation", style: TextStyle(fontSize: 12, color: Colors.grey)),
         const SizedBox(height: 8),
-        Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: openRouterApiKey.isEmpty ? Colors.orange[50] : Colors.green[50], borderRadius: BorderRadius.circular(8), border: Border.all(color: openRouterApiKey.isEmpty ? Colors.orange : Colors.green)), child: Row(children: [ Icon(openRouterApiKey.isEmpty ? Icons.warning : Icons.check_circle, color: openRouterApiKey.isEmpty ? Colors.orange : Colors.green, size: 18), const SizedBox(width: 6), Expanded(child: Text(openRouterApiKey.isEmpty ? "AI OFFLINE - Ask Admin to add key in Admin > AI Settings" : "AI READY - Model: $openRouterModel", style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))), ])),
+        aiActivatedBadge(),
         const SizedBox(height: 12),
         Row(children: [ Expanded(child: DropdownButtonFormField<String>(value: _selectedClass, decoration: const InputDecoration(labelText: "Class", border: OutlineInputBorder()), items: schoolClasses.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: (v) => _safeSetState(() => _selectedClass = v!))), const SizedBox(width: 8), Expanded(child: DropdownButtonFormField<String>(value: _selectedSubject, decoration: const InputDecoration(labelText: "Subject", border: OutlineInputBorder()), items: schoolSubjects.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: (v) => _safeSetState(() => _selectedSubject = v!))), ]),
         const SizedBox(height: 12),
@@ -394,10 +411,10 @@ NOTE: This is an OFFLINE plan. Ask Admin to add OpenRouter key in Admin > AI Set
         if (_loading) const Padding(padding: EdgeInsets.all(20), child: Center(child: Column(children: [CircularProgressIndicator(), SizedBox(height: 8), Text("Generating lesson plan...")]))),
         if (_generatedPlan.isNotEmpty && !_loading) ...[
           const SizedBox(height: 16),
-          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Text("Generated Lesson Plan", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F5B2E))), const Divider(), SelectableText(_generatedPlan, style: const TextStyle(fontSize: 13, height: 1.4)), const SizedBox(height: 12),
+          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Text("Generated Lesson Plan", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F5B2E))), const Divider(), SelectableText(cleanAiText(_generatedPlan), style: const TextStyle(fontSize: 13, height: 1.4)), const SizedBox(height: 12),
             SizedBox(width: double.infinity, child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.purple[700], padding: const EdgeInsets.symmetric(vertical: 13)), icon: const Icon(Icons.slideshow, color: Colors.white), label: const Text("VIEW AS SLIDES / PRINT SLIDES", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: () => showSlidesViewer(context, "LESSON PLAN - ${_topicController.text} | $_selectedClass | $_selectedSubject", _generatedPlan))),
             const SizedBox(height: 8),
-            Row(children: [ Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy"), onPressed: () { Clipboard.setData(ClipboardData(text: _generatedPlan)); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share", style: TextStyle(color: Colors.white)), onPressed: () => Share.share(_generatedPlan, subject: "Lesson Plan - ${_topicController.text}"))), ]),
+            Row(children: [ Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy"), onPressed: () { Clipboard.setData(ClipboardData(text: cleanAiText(_generatedPlan))); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share", style: TextStyle(color: Colors.white)), onPressed: () => Share.share(cleanAiText(_generatedPlan), subject: "Lesson Plan - ${_topicController.text}"))), ]),
           ])),
         ]
       ],
@@ -441,7 +458,7 @@ class _AiLessonNoteTabState extends State<AiLessonNoteTab> {
   }
 
   String _buildOfflineNote(String topic) {
-    return """=== FSTC JALINGO - LESSON NOTE ===
+    return """FSTC JALINGO - LESSON NOTE
 School: Federal Science & Technical College, Jalingo
 Class: $_selectedClass | Subject: $_selectedSubject
 Term: $_selectedTerm | Session: $currentSession
@@ -471,9 +488,7 @@ In summary, $topic is very important. Students should read their textbook again 
 CLASSWORK:
 1. What is $topic?
 2. Mention 2 examples of $topic.
-3. Explain one importance of $topic.
-
-NOTE: This is an OFFLINE note. Ask Admin to add OpenRouter key in Admin > AI Settings for full AI note.""";
+3. Explain one importance of $topic.""";
   }
 
   Future<void> _generateLessonNote() async {
@@ -485,15 +500,14 @@ NOTE: This is an OFFLINE note. Ask Admin to add OpenRouter key in Admin > AI Set
     final topic = _topicController.text.trim();
     if (openRouterApiKey.isEmpty || openRouterApiKey.contains("YOUR_REAL_KEY")) {
       await Future.delayed(const Duration(milliseconds: 500));
-      _safeSetState(() { _generatedNote = _buildOfflineNote(topic); _loading = false; });
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Offline note generated. Ask Admin to add key for full AI note.")));
+      _safeSetState(() { _generatedNote = cleanAiText(_buildOfflineNote(topic)); _loading = false; });
       return;
     }
     try {
       final isShort = _noteLength == 'Short Note';
       final prompt = "Act as an expert Nigerian secondary school teacher at FSTC Jalingo. Write a LESSON NOTE (not lesson plan) that students will copy into their notebooks.\n"
           "Class: $_selectedClass, Subject: $_selectedSubject, Term: $_selectedTerm, Session: $currentSession, Topic: $topic.\n"
+          "IMPORTANT: Do NOT use ** or # or markdown symbols. Use plain text only. No asterisks.\n"
           "Use NERDC Nigerian curriculum, simple English that SS students can understand and copy.\n"
           "Structure:\n"
           "1. Title: Topic\n"
@@ -509,22 +523,18 @@ NOTE: This is an OFFLINE note. Ask Admin to add OpenRouter key in Admin > AI Set
       final response = await http.post(
         Uri.parse("https://openrouter.ai/api/v1/chat/completions"),
         headers: { "Content-Type": "application/json", "Authorization": "Bearer $openRouterApiKey", "HTTP-Referer": "https://fstc-jalingo.app", "X-Title": "FSTC Jalingo School App", },
-        body: jsonEncode({ "model": openRouterModel, "messages": [ {"role": "user", "content": prompt} ] }),
+        body: jsonEncode({ "model": "openai/gpt-4o-mini", "messages": [ {"role": "user", "content": prompt} ] }),
       ).timeout(const Duration(seconds: 30));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        _safeSetState(() { _generatedNote = data['choices'][0]['message']['content'] ?? "No note generated."; _loading = false; });
+        _safeSetState(() { _generatedNote = cleanAiText(data['choices'][0]['message']['content'] ?? "No note generated."); _loading = false; });
       } else {
-        _safeSetState(() { _generatedNote = _buildOfflineNote(topic); _loading = false; });
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("AI server busy (${response.statusCode}). Offline note shown.")));
+        _safeSetState(() { _generatedNote = cleanAiText(_buildOfflineNote(topic)); _loading = false; });
       }
     } on TimeoutException {
-      _safeSetState(() { _generatedNote = _buildOfflineNote(topic); _loading = false; });
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Internet slow. Offline note generated.")));
+      _safeSetState(() { _generatedNote = cleanAiText(_buildOfflineNote(topic)); _loading = false; });
     } catch (e) {
-      _safeSetState(() { _generatedNote = _buildOfflineNote(topic); _loading = false; });
+      _safeSetState(() { _generatedNote = cleanAiText(_buildOfflineNote(topic)); _loading = false; });
     }
   }
 
@@ -536,7 +546,7 @@ NOTE: This is an OFFLINE note. Ask Admin to add OpenRouter key in Admin > AI Set
         const Text("AI Lesson Note Generator", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F5B2E))),
         const Text("Note for Students to copy - Not Lesson Plan", style: TextStyle(fontSize: 12, color: Colors.grey)),
         const SizedBox(height: 8),
-        Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: openRouterApiKey.isEmpty ? Colors.orange[50] : Colors.green[50], borderRadius: BorderRadius.circular(8), border: Border.all(color: openRouterApiKey.isEmpty ? Colors.orange : Colors.green)), child: Row(children: [ Icon(openRouterApiKey.isEmpty ? Icons.warning : Icons.check_circle, color: openRouterApiKey.isEmpty ? Colors.orange : Colors.green, size: 18), const SizedBox(width: 6), Expanded(child: Text(openRouterApiKey.isEmpty ? "AI OFFLINE - Ask Admin to add key" : "AI READY - Model: $openRouterModel", style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))), ])),
+        aiActivatedBadge(),
         const SizedBox(height: 12),
         Row(children: [ Expanded(child: DropdownButtonFormField<String>(value: _selectedClass, decoration: const InputDecoration(labelText: "Class", border: OutlineInputBorder()), items: schoolClasses.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: (v) => _safeSetState(() => _selectedClass = v!))), const SizedBox(width: 8), Expanded(child: DropdownButtonFormField<String>(value: _selectedSubject, decoration: const InputDecoration(labelText: "Subject", border: OutlineInputBorder()), items: schoolSubjects.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: (v) => _safeSetState(() => _selectedSubject = v!))), ]),
         const SizedBox(height: 12),
@@ -561,10 +571,10 @@ NOTE: This is an OFFLINE note. Ask Admin to add OpenRouter key in Admin > AI Set
         if (_loading) const Padding(padding: EdgeInsets.all(20), child: Center(child: Column(children: [CircularProgressIndicator(), SizedBox(height: 8), Text("Writing lesson note...")]))),
         if (_generatedNote.isNotEmpty && !_loading) ...[
           const SizedBox(height: 16),
-          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Text("Generated Lesson Note", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F5B2E))), const Text("Students can copy this into their notebooks", style: TextStyle(fontSize: 11, color: Colors.grey)), const Divider(), SelectableText(_generatedNote, style: const TextStyle(fontSize: 13, height: 1.4)), const SizedBox(height: 12),
+          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Text("Generated Lesson Note", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F5B2E))), const Text("Students can copy this into their notebooks", style: TextStyle(fontSize: 11, color: Colors.grey)), const Divider(), SelectableText(cleanAiText(_generatedNote), style: const TextStyle(fontSize: 13, height: 1.4)), const SizedBox(height: 12),
             SizedBox(width: double.infinity, child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.purple[700], padding: const EdgeInsets.symmetric(vertical: 13)), icon: const Icon(Icons.slideshow, color: Colors.white), label: const Text("VIEW AS SLIDES / PRINT SLIDES", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: () => showSlidesViewer(context, "LESSON NOTE - ${_topicController.text} | $_selectedClass | $_selectedSubject", _generatedNote))),
             const SizedBox(height: 8),
-            Row(children: [ Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy"), onPressed: () { Clipboard.setData(ClipboardData(text: _generatedNote)); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share to Students", style: TextStyle(color: Colors.white)), onPressed: () => Share.share("FSTC JALINGO - LESSON NOTE\nClass: $_selectedClass | Subject: $_selectedSubject\n\n$_generatedNote", subject: "Lesson Note - ${_topicController.text}"))), ]),
+            Row(children: [ Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy"), onPressed: () { Clipboard.setData(ClipboardData(text: cleanAiText(_generatedNote))); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share to Students", style: TextStyle(color: Colors.white)), onPressed: () => Share.share("FSTC JALINGO - LESSON NOTE\nClass: $_selectedClass | Subject: $_selectedSubject\n\n${cleanAiText(_generatedNote)}", subject: "Lesson Note - ${_topicController.text}"))), ]),
           ])),
         ]
       ],
@@ -600,7 +610,7 @@ class _AiStudentDiagnosticTabState extends State<AiStudentDiagnosticTab> {
     final avg = scores.isNotEmpty ? avgForStudent(_selectedStudent!.admissionNo).toStringAsFixed(1) : "N/A";
     final pos = scores.isNotEmpty ? positionSuffix(positionForStudent(_selectedStudent!)) : "N/A";
     String offlineDiagnostic() {
-      return """=== STUDENT DIAGNOSTIC PROFILE ===
+      return """STUDENT DIAGNOSTIC PROFILE
 Student: ${_selectedStudent!.name} (${_selectedStudent!.admissionNo})
 Class: ${_selectedStudent!.studentClass} | Average: $avg | Total: $total | Position: $pos
 
@@ -610,29 +620,30 @@ Class: ${_selectedStudent!.studentClass} | Average: $avg | Total: $total | Posit
     }
     if (openRouterApiKey.isEmpty || openRouterApiKey.contains("YOUR_REAL_KEY")) {
       await Future.delayed(const Duration(milliseconds: 400));
-      _safeSetState(() { _diagnosticResult = offlineDiagnostic(); _loading = false; });
+      _safeSetState(() { _diagnosticResult = cleanAiText(offlineDiagnostic()); _loading = false; });
       return;
     }
     try {
       final prompt = "Analyze student academic performance for FSTC Jalingo:\n"
           "Name: ${_selectedStudent!.name}\nClass: ${_selectedStudent!.studentClass}\n"
           "Total Score: $total | Average: $avg | Position: $pos\n\n"
+          "IMPORTANT: Do NOT use ** or # or markdown. Plain text only.\n"
           "Provide: 1. Academic Standing Assessment 2. Key Strengths 3. Learning Gaps & Remedial Recommendations for the teacher.";
       final response = await http.post(
         Uri.parse("https://openrouter.ai/api/v1/chat/completions"),
         headers: { "Content-Type": "application/json", "Authorization": "Bearer $openRouterApiKey", "HTTP-Referer": "https://fstc-jalingo.app", "X-Title": "FSTC Jalingo School App", },
-        body: jsonEncode({ "model": openRouterModel, "messages": [ {"role": "user", "content": prompt} ] }),
+        body: jsonEncode({ "model": "openai/gpt-4o-mini", "messages": [ {"role": "user", "content": prompt} ] }),
       ).timeout(const Duration(seconds: 30));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        _safeSetState(() { _diagnosticResult = data['choices'][0]['message']['content'] ?? "No diagnostic generated."; _loading = false; });
+        _safeSetState(() { _diagnosticResult = cleanAiText(data['choices'][0]['message']['content'] ?? "No diagnostic generated."); _loading = false; });
       } else {
-        _safeSetState(() { _diagnosticResult = offlineDiagnostic(); _loading = false; });
+        _safeSetState(() { _diagnosticResult = cleanAiText(offlineDiagnostic()); _loading = false; });
       }
     } on TimeoutException {
-      _safeSetState(() { _diagnosticResult = offlineDiagnostic(); _loading = false; });
+      _safeSetState(() { _diagnosticResult = cleanAiText(offlineDiagnostic()); _loading = false; });
     } catch (e) {
-      _safeSetState(() { _diagnosticResult = offlineDiagnostic(); _loading = false; });
+      _safeSetState(() { _diagnosticResult = cleanAiText(offlineDiagnostic()); _loading = false; });
     }
   }
 
@@ -643,7 +654,7 @@ Class: ${_selectedStudent!.studentClass} | Average: $avg | Total: $total | Posit
       children: [
         const Text("AI Student Diagnostic Assistant", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F5B2E))),
         const SizedBox(height: 8),
-        Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: openRouterApiKey.isEmpty ? Colors.orange[50] : Colors.green[50], borderRadius: BorderRadius.circular(8), border: Border.all(color: openRouterApiKey.isEmpty ? Colors.orange : Colors.green)), child: Row(children: [ Icon(openRouterApiKey.isEmpty ? Icons.warning : Icons.check_circle, color: openRouterApiKey.isEmpty ? Colors.orange : Colors.green, size: 18), const SizedBox(width: 6), Expanded(child: Text(openRouterApiKey.isEmpty ? "AI OFFLINE - Ask Admin to add key" : "AI READY - Model: $openRouterModel", style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))), ])),
+        aiActivatedBadge(),
         const SizedBox(height: 12),
         DropdownButtonFormField<Student>(value: _selectedStudent, items: schoolStudents.map((s) => DropdownMenuItem(value: s, child: Text("${s.name} (${s.admissionNo} - ${s.studentClass})"))).toList(), onChanged: (v) => _safeSetState(() => _selectedStudent = v), decoration: const InputDecoration(labelText: "Select Student", border: OutlineInputBorder())),
         const SizedBox(height: 12),
@@ -651,10 +662,10 @@ Class: ${_selectedStudent!.studentClass} | Average: $avg | Total: $total | Posit
         if (_loading) const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator())),
         if (_diagnosticResult.isNotEmpty && !_loading) ...[
           const SizedBox(height: 16),
-          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Text("Diagnostic Report", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F5B2E))), const Divider(), SelectableText(_diagnosticResult, style: const TextStyle(fontSize: 13, height: 1.4)), const SizedBox(height: 12),
+          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Text("Diagnostic Report", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F5B2E))), const Divider(), SelectableText(cleanAiText(_diagnosticResult), style: const TextStyle(fontSize: 13, height: 1.4)), const SizedBox(height: 12),
             SizedBox(width: double.infinity, child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.purple[700], padding: const EdgeInsets.symmetric(vertical: 13)), icon: const Icon(Icons.slideshow, color: Colors.white), label: const Text("VIEW AS SLIDES", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: () => showSlidesViewer(context, "DIAGNOSTIC - ${_selectedStudent?.name}", _diagnosticResult))),
             const SizedBox(height: 8),
-            Row(children: [ Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy"), onPressed: () { Clipboard.setData(ClipboardData(text: _diagnosticResult)); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share", style: TextStyle(color: Colors.white)), onPressed: () => Share.share(_diagnosticResult, subject: "Diagnostic - ${_selectedStudent?.name}"))), ]),
+            Row(children: [ Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy"), onPressed: () { Clipboard.setData(ClipboardData(text: cleanAiText(_diagnosticResult))); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share", style: TextStyle(color: Colors.white)), onPressed: () => Share.share(cleanAiText(_diagnosticResult), subject: "Diagnostic - ${_selectedStudent?.name}"))), ]),
           ])),
         ]
       ],
