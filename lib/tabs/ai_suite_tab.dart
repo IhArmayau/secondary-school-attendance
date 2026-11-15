@@ -26,6 +26,129 @@ String cleanAiText(String text) {
       .trim();
 }
 
+// ================= NEW: TOPIC-SUBJECT VALIDATION =================
+// Returns null if OK, or returns the correct subject name if mismatch.
+String? validateTopicSubject(String topic, String selectedSubject) {
+  final t = topic.toLowerCase().trim();
+  final s = selectedSubject.toLowerCase().trim();
+
+  // Map: keyword in topic -> correct subject
+  final Map<String, String> topicToSubject = {
+    // Mathematics
+    'quadratic': 'Mathematics',
+    'algebra': 'Mathematics',
+    'trigonometry': 'Mathematics',
+    'simultaneous equation': 'Mathematics',
+    'linear equation': 'Mathematics',
+    'geometry': 'Mathematics',
+    'indices': 'Mathematics',
+    'logarithm': 'Mathematics',
+    'probability': 'Mathematics',
+    'statistics': 'Mathematics',
+    'bearing': 'Mathematics',
+    'circle theorem': 'Mathematics',
+    'surd': 'Mathematics',
+    'sequence': 'Mathematics',
+    'set theory': 'Mathematics',
+    // English
+    'noun': 'English',
+    'verb': 'English',
+    'adjective': 'English',
+    'adverb': 'English',
+    'pronoun': 'English',
+    'preposition': 'English',
+    'conjunction': 'English',
+    'comprehension': 'English',
+    'summary writing': 'English',
+    'essay writing': 'English',
+    'letter writing': 'English',
+    'oral english': 'English',
+    'vowel sound': 'English',
+    'consonant': 'English',
+    'parts of speech': 'English',
+    'tenses': 'English',
+    'clause': 'English',
+    'phrase': 'English',
+    // Biology
+    'photosynthesis': 'Biology',
+    'cell': 'Biology',
+    'ecosystem': 'Biology',
+    'reproduction': 'Biology',
+    'digestive system': 'Biology',
+    // Chemistry
+    'chemical': 'Chemistry',
+    'atom': 'Chemistry',
+    'periodic table': 'Chemistry',
+    'acid': 'Chemistry',
+    'oxidation': 'Chemistry',
+    // Physics
+    'motion': 'Physics',
+    'force': 'Physics',
+    'electricity': 'Physics',
+    'light': 'Physics',
+    'wave': 'Physics',
+    'energy': 'Physics',
+    // Further Maths
+    'differentiation': 'Further Mathematics',
+    'integration': 'Further Mathematics',
+    // Economics
+    'demand': 'Economics',
+    'supply': 'Economics',
+    'inflation': 'Economics',
+    // Government
+    'democracy': 'Government',
+    'constitution': 'Government',
+    'federalism': 'Government',
+    // CRS / IRS
+    'jesus': 'Christian Religious Studies',
+    'bible': 'Christian Religious Studies',
+    // Geography
+    'climate': 'Geography',
+    'map': 'Geography',
+    'erosion': 'Geography',
+    // Computer
+    'computer': 'Computer Science',
+    'database': 'Computer Science',
+    'programming': 'Computer Science',
+  };
+
+  for (final entry in topicToSubject.entries) {
+    if (t.contains(entry.key)) {
+      final correctSubject = entry.value.toLowerCase();
+      // Allow close matches: e.g. Further Mathematics contains Mathematics, etc.
+      // We check exact subject name or if selected subject contains correct subject
+      if (s == correctSubject) return null;
+      // Special case: Mathematics topics should not be allowed in English, etc.
+      // If topic keyword matches but selected subject is different, it's a mismatch
+      if (!s.contains(correctSubject) && !correctSubject.contains(s)) {
+        return entry.value;
+      }
+      // If subject is "Mathematics" and correct is "Further Mathematics", allow it - return null
+      if (s == 'mathematics' && correctSubject == 'further mathematics') return null;
+      return null;
+    }
+  }
+  return null;
+}
+
+String mismatchMessage(String topic, String selectedSubject, String correctSubject) {
+  return """MISMATCH DETECTED - PLEASE CORRECT
+
+You selected:
+Subject: $selectedSubject
+Topic: $topic
+
+This topic is NOT a $selectedSubject topic.
+
+$topic belongs to $correctSubject.
+
+Please do ONE of these:
+1. Change Subject to $correctSubject and generate again, OR
+2. Change Topic to a $selectedSubject topic.
+
+No note was generated because the Topic and Subject do not match.""";
+}
+
 // ================= PROFESSIONAL AI BADGE =================
 Widget aiActivatedBadge() {
   return Container(
@@ -485,8 +608,15 @@ Teacher summarizes lesson and corrects learners' notes.""";
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Please enter or scan a topic")));
       return;
     }
-    _safeSetState(() { _loading = true; _generatedPlan = ""; });
+    // NEW: Validate Topic vs Subject BEFORE generating
     final topic = _topicController.text.trim();
+    final correctSubj = validateTopicSubject(topic, _selectedSubject);
+    if (correctSubj != null) {
+      _safeSetState(() { _loading = false; _generatedPlan = mismatchMessage(topic, _selectedSubject, correctSubj); });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Mismatch: $topic is NOT $_selectedSubject, it is $correctSubj")));
+      return;
+    }
+    _safeSetState(() { _loading = true; _generatedPlan = ""; });
     if (openRouterApiKey.isEmpty || openRouterApiKey.contains("YOUR_REAL_KEY")) {
       await Future.delayed(const Duration(milliseconds: 500));
       _safeSetState(() { _generatedPlan = cleanAiText(_buildOfflinePlan(topic)); _loading = false; });
@@ -497,6 +627,7 @@ Teacher summarizes lesson and corrects learners' notes.""";
       final prompt = "Act as an expert Nigerian curriculum educator at FSTC Jalingo. Create a detailed professional 40-minute LESSON PLAN (not just note) for:\n"
           "School: FSTC Jalingo, Class: $_selectedClass, Subject: $_selectedSubject, Term: $_selectedTerm, Session: $currentSession, Topic: $topic.\n"
           "$scannedPart"
+          "CRITICAL VALIDATION - DO THIS FIRST: Check if Topic '$topic' really belongs to Subject '$_selectedSubject' under NERDC Nigerian curriculum. If it does NOT belong, do NOT generate a lesson plan. Instead return ONLY this: 'MISMATCH: $topic is NOT a $_selectedSubject topic. It belongs to [Correct Subject]. Please change Subject to [Correct Subject] or change Topic.' Do NOT continue.\n"
           "IMPORTANT FORMATTING: Do NOT use ** or # or markdown symbols. Use plain text only with clear headings. No asterisks.\n"
           "Use NERDC Nigerian curriculum format. Average Age: SS1 is 16 years, SS2 is 17 years, SS3 is 18 years, JSS1 is 12 years, JSS2 is 13 years, JSS3 is 14 years. Use correct age for this class.\n"
           "Include:\n"
@@ -757,8 +888,15 @@ ASSIGNMENT:
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Please enter a topic for the note")));
       return;
     }
-    _safeSetState(() { _loading = true; _generatedNote = ""; });
+    // NEW: Validate Topic vs Subject BEFORE generating
     final topic = _topicController.text.trim();
+    final correctSubj = validateTopicSubject(topic, _selectedSubject);
+    if (correctSubj != null) {
+      _safeSetState(() { _loading = false; _generatedNote = mismatchMessage(topic, _selectedSubject, correctSubj); });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Mismatch: $topic is NOT $_selectedSubject, it is $correctSubj")));
+      return;
+    }
+    _safeSetState(() { _loading = true; _generatedNote = ""; });
     final isShort = _noteLength == 'Short Note';
     if (openRouterApiKey.isEmpty || openRouterApiKey.contains("YOUR_REAL_KEY")) {
       await Future.delayed(const Duration(milliseconds: 500));
@@ -770,6 +908,7 @@ ASSIGNMENT:
       final prompt = "Act as an expert Nigerian secondary school teacher at FSTC Jalingo. Write a LESSON NOTE (not lesson plan) that students will copy into their notebooks.\n"
           "Class: $_selectedClass, Subject: $_selectedSubject, Term: $_selectedTerm, Session: $currentSession, Topic: $topic.\n"
           "$scannedPart"
+          "CRITICAL VALIDATION - DO THIS FIRST: Check if Topic '$topic' really belongs to Subject '$_selectedSubject' under NERDC Nigerian curriculum. If it does NOT belong, do NOT generate a lesson note. Instead return ONLY this: 'MISMATCH: $topic is NOT a $_selectedSubject topic. It belongs to [Correct Subject]. Please change Subject to [Correct Subject] or change Topic.' Do NOT continue.\n"
           "IMPORTANT: Do NOT use ** or # or markdown symbols. Use plain text only. No asterisks.\n"
           "Use NERDC Nigerian curriculum, simple English that SS students can understand and copy.\n"
           "LENGTH RULE - YOU MUST FOLLOW THIS:\n"
