@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -18,28 +19,36 @@ import 'tabs/portal_tabs.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
+
+  // 1. Try Firebase, but NEVER block app if it fails / no internet
   try {
-    await Firebase.initializeApp();
+    await Firebase.initializeApp().timeout(const Duration(seconds: 3));
   } catch (e) {
     debugPrint("Firebase initialization warning: $e");
   }
 
-  try {
-    await loadSchoolDataOffline();
-    await loadAttendanceOffline();
-    await loadTeachersOffline();
-  } catch (e) {
-    debugPrint("Offline loading warning: $e");
-  }
-
-  try {
-    await syncAttendanceToFirebase();
-  } catch (e) {
-    debugPrint("Background sync warning: $e");
-  }
-
+  // 2. SHOW APP IMMEDIATELY - This fixes blank grey screen
   runApp(const SchoolApp());
+
+  // 3. Load data in BACKGROUND after app is showing
+  Future.microtask(() async {
+    try {
+      await loadSchoolDataOffline().timeout(const Duration(seconds: 6));
+    } catch (e) {
+      debugPrint("Offline loading warning: $e");
+    }
+    try {
+      await loadAttendanceOffline().timeout(const Duration(seconds: 3));
+    } catch (e) {}
+    try {
+      await loadTeachersOffline().timeout(const Duration(seconds: 6));
+    } catch (e) {}
+    try {
+      await syncAttendanceToFirebase().timeout(const Duration(seconds: 5));
+    } catch (e) {
+      debugPrint("Background sync warning: $e");
+    }
+  });
 }
 
 const String appLogo = 'assets/icon/fstc_logo.jpeg';
@@ -142,8 +151,28 @@ Future<bool> checkAdminLogin(String username, String password) async {
   final u = username.trim().toUpperCase();
   final p = password.trim();
 
+  // 1. Try offline first - instant, works without internet
+  final prefs = await SharedPreferences.getInstance();
+  final raw = prefs.getString('offline_admins_map');
+  if (raw != null) {
+    try {
+      final Map<String, dynamic> admins = jsonDecode(raw);
+      if (admins.containsKey(u)) {
+        if (admins[u]['password'] == p) {
+          currentAdminName = admins[u]['name'] ?? u;
+          currentAdminUsername = u;
+          currentAdminDocId = admins[u]['docId'];
+          return true;
+        } else {
+          return false;
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 2. Try Firebase with timeout - never hang
   try {
-    final snap = await FirebaseFirestore.instance.collection('school_admins').where('username', isEqualTo: u).get();
+    final snap = await FirebaseFirestore.instance.collection('school_admins').where('username', isEqualTo: u).get().timeout(const Duration(seconds: 4));
     if (snap.docs.isNotEmpty) {
       final data = snap.docs.first.data();
       if (data['password'] == p) {
@@ -157,22 +186,6 @@ Future<bool> checkAdminLogin(String username, String password) async {
       }
     }
   } catch (e) {}
-
-  final prefs = await SharedPreferences.getInstance();
-  final raw = prefs.getString('offline_admins_map');
-  if (raw != null) {
-    final Map<String, dynamic> admins = jsonDecode(raw);
-    if (admins.containsKey(u)) {
-      if (admins[u]['password'] == p) {
-        currentAdminName = admins[u]['name'] ?? u;
-        currentAdminUsername = u;
-        currentAdminDocId = admins[u]['docId'];
-        return true;
-      } else {
-        return false;
-      }
-    }
-  }
 
   if (u == defaultAdminUser && p == defaultAdminPass) {
     currentAdminName = 'College Admin (Offline)';
@@ -188,9 +201,9 @@ Future<bool> changeAdminPassword(String oldPass, String newPass) async {
   final cleanNew = newPass.trim();
   try {
     if (currentAdminDocId != null) {
-      await FirebaseFirestore.instance.collection('school_admins').doc(currentAdminDocId).update({'password': cleanNew});
+      await FirebaseFirestore.instance.collection('school_admins').doc(currentAdminDocId).update({'password': cleanNew}).timeout(const Duration(seconds: 4));
     } else {
-      final snap = await FirebaseFirestore.instance.collection('school_admins').where('username', isEqualTo: u).get();
+      final snap = await FirebaseFirestore.instance.collection('school_admins').where('username', isEqualTo: u).get().timeout(const Duration(seconds: 4));
       if (snap.docs.isNotEmpty) {
         await FirebaseFirestore.instance.collection('school_admins').doc(snap.docs.first.id).update({'password': cleanNew});
         currentAdminDocId = snap.docs.first.id;
@@ -200,7 +213,7 @@ Future<bool> changeAdminPassword(String oldPass, String newPass) async {
           'password': cleanNew,
           'name': currentAdminName ?? u,
           'createdAt': FieldValue.serverTimestamp(),
-        });
+        }).timeout(const Duration(seconds: 4));
         currentAdminDocId = doc.id;
       }
     }
@@ -223,7 +236,7 @@ Future<void> saveNewAdminToFirebase(String username, String password, String nam
       'password': p,
       'name': n,
       'createdAt': FieldValue.serverTimestamp(),
-    });
+    }).timeout(const Duration(seconds: 4));
     docId = doc.id;
   } catch (e) {}
   await cacheAdminOffline(u, p, n, docId);
@@ -242,7 +255,7 @@ Future<void> saveTeachersOffline() async {
   await p.setStringList('schoolTeachers', schoolTeachers.map((t) => jsonEncode({'name':t.name,'user':t.username,'pass':t.password,'classes':t.assignedClasses,'subjects':t.assignedSubjects,'isClassTeacher':t.isClassTeacher})).toList());
   try {
     for (var t in schoolTeachers) {
-      await FirebaseFirestore.instance.collection('school_teachers').doc(t.username).set({'name': t.name,'username': t.username,'password': t.password,'classes': t.assignedClasses,'subjects': t.assignedSubjects,'isClassTeacher': t.isClassTeacher});
+      await FirebaseFirestore.instance.collection('school_teachers').doc(t.username).set({'name': t.name,'username': t.username,'password': t.password,'classes': t.assignedClasses,'subjects': t.assignedSubjects,'isClassTeacher': t.isClassTeacher}).timeout(const Duration(seconds: 3));
     }
   } catch(e){}
 }
@@ -252,7 +265,7 @@ Future<void> loadTeachersOffline() async {
   final list = p.getStringList('schoolTeachers');
   if (list != null && list.isNotEmpty) { schoolTeachers = list.map((e){ final m=jsonDecode(e); return Teacher(name:m['name'],username:m['user'],password:m['pass'],assignedClasses:List<String>.from(m['classes']),assignedSubjects:List<String>.from(m['subjects']),isClassTeacher:m['isClassTeacher']??false); }).toList(); }
   try {
-    final snap = await FirebaseFirestore.instance.collection('school_teachers').get();
+    final snap = await FirebaseFirestore.instance.collection('school_teachers').get().timeout(const Duration(seconds: 4));
     if (snap.docs.isNotEmpty) { schoolTeachers = snap.docs.map((d){ final m=d.data(); return Teacher(name:m['name'],username:m['username'],password:m['password'],assignedClasses:List<String>.from(m['classes']??[]),assignedSubjects:List<String>.from(m['subjects']??[]),isClassTeacher:m['isClassTeacher']??false); }).toList(); }
   } catch(e){}
 }
@@ -274,22 +287,22 @@ String teacherForSubject(String subj){ try{ return schoolTeachers.firstWhere((e)
 String positionSuffix(int pos){ if(pos==1) return "1st"; if(pos==2) return "2nd"; if(pos==3) return "3rd"; return "${pos}th"; }
 String expiryForStudent(Student s){ return idCardValidTill; }
 
-int totalForStudent(String adm){ 
-  final m=resultScores[adm]??{}; 
+int totalForStudent(String adm){
+  final m=resultScores[adm]??{};
   if(m.isEmpty) return 0;
-  int t=0; 
-  m.forEach((k,v){ 
+  int t=0;
+  m.forEach((k,v){
     final list = v as List;
-    t+= (list[0] as num).toInt() + (list[1] as num).toInt(); 
-  }); 
-  return t; 
+    t+= (list[0] as num).toInt() + (list[1] as num).toInt();
+  });
+  return t;
 }
 
 double avgForStudent(String adm){ final m=resultScores[adm]??{}; if(m.isEmpty) return 0; return totalForStudent(adm)/m.length; }
 
 int positionForStudent(Student s){
   final classmates=schoolStudents.where((e)=>e.studentClass==s.studentClass).toList();
-  var ranked = []; 
+  var ranked = [];
   for(var c in classmates){ ranked.add({'student':c,'total':totalForStudent(c.admissionNo)}); }
   ranked.sort((a,b)=>(b['total'] as int).compareTo(a['total'] as int));
   return ranked.indexWhere((e)=>(e['student'] as Student).admissionNo==s.admissionNo)+1;
@@ -325,11 +338,11 @@ Future<void> openWhatsAppForStudent(Student s, BuildContext context) async {
 }
 
 pw.Page buildReportSheetPage(Student s, [pw.MemoryImage? logo]){
-  final scores=resultScores[s.admissionNo]??{}; 
-  final total=totalForStudent(s.admissionNo); 
+  final scores=resultScores[s.admissionNo]??{};
+  final total=totalForStudent(s.admissionNo);
   final hasScores = scores.isNotEmpty;
-  final avg=hasScores ? avgForStudent(s.admissionNo) : 0.0; 
-  final pos=hasScores ? positionForStudent(s) : 0; 
+  final avg=hasScores ? avgForStudent(s.admissionNo) : 0.0;
+  final pos=hasScores ? positionForStudent(s) : 0;
   final totalStudents=totalInClass(s.studentClass);
 
   return pw.Page(pageFormat:PdfPageFormat.a4, margin:const pw.EdgeInsets.all(20), build:(context){
@@ -342,9 +355,9 @@ pw.Page buildReportSheetPage(Student s, [pw.MemoryImage? logo]){
       pw.Center(child:pw.Text("$currentTerm REPORT SHEET - $currentSession", style:pw.TextStyle(fontSize:13,fontWeight:pw.FontWeight.bold))),
       pw.SizedBox(height:10),
       pw.Text("Name: ${s.name}"), pw.Text("Admission No: ${s.admissionNo}"), pw.Text("Class: ${s.studentClass}"), pw.Text("Gender: ${s.gender}"), pw.Text("No. in Class: $totalStudents"),
-      pw.SizedBox(height:8), 
-      pw.Text("Total: ${hasScores ? total.toString() : '-'}"), 
-      pw.Text("Average: ${hasScores ? avg.toStringAsFixed(1) : '-'}"), 
+      pw.SizedBox(height:8),
+      pw.Text("Total: ${hasScores ? total.toString() : '-'}"),
+      pw.Text("Average: ${hasScores ? avg.toStringAsFixed(1) : '-'}"),
       pw.Text("Position: ${hasScores ? '${positionSuffix(pos)} / $totalStudents' : '-'}"),
       pw.SizedBox(height:8),
       pw.Table(border:pw.TableBorder.all(color:PdfColors.grey400), children:[
@@ -381,7 +394,7 @@ Future<void> shareReportToParentWhatsApp(Student s) async {
 
 Widget scoreText(List? existing){
   if(existing==null) return const Text("-", style:TextStyle(fontWeight:FontWeight.bold,color:Colors.red,fontSize:12));
-  final total= (existing[0] as num).toInt() + (existing[1] as num).toInt(); 
+  final total= (existing[0] as num).toInt() + (existing[1] as num).toInt();
   return Text("$total - ${gradeFor(total)}", style:const TextStyle(fontWeight:FontWeight.bold));
 }
 
@@ -395,9 +408,9 @@ Future<void> shareOneStudentPdf(Student s) async { final file=await makeReportPd
 pw.Widget buildIdCardFront(Student s, [pw.MemoryImage? logo, pw.MemoryImage? photo]){
   if(schoolIdCardStyle == IdCardStyle.horizontal){
     return pw.Container(
-      width: 243, 
-      height: 153, 
-      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8), 
+      width: 243,
+      height: 153,
+      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
       child: pw.Column(
         mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
@@ -427,9 +440,9 @@ pw.Widget buildIdCardFront(Student s, [pw.MemoryImage? logo, pw.MemoryImage? pho
     );
   }
   return pw.Container(
-    width: 153, 
-    height: 243, 
-    padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 10), 
+    width: 153,
+    height: 243,
+    padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 10),
     decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
     child: pw.Column(
       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
@@ -458,9 +471,9 @@ pw.Widget buildIdCardFront(Student s, [pw.MemoryImage? logo, pw.MemoryImage? pho
 pw.Widget buildIdCardBack(Student s, [pw.MemoryImage? logo]){
   if(schoolIdCardStyle == IdCardStyle.horizontal){
     return pw.Container(
-      width: 243, 
-      height: 153, 
-      padding: const pw.EdgeInsets.all(10), 
+      width: 243,
+      height: 153,
+      padding: const pw.EdgeInsets.all(10),
       decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
       child: pw.Row(
         mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
@@ -468,7 +481,7 @@ pw.Widget buildIdCardBack(Student s, [pw.MemoryImage? logo]){
         children:[
           pw.Expanded(
             child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start, 
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
               mainAxisAlignment: pw.MainAxisAlignment.center,
               children:[
                 pw.Text("SCAN FOR ATTENDANCE", style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
@@ -492,9 +505,9 @@ pw.Widget buildIdCardBack(Student s, [pw.MemoryImage? logo]){
     );
   }
   return pw.Container(
-    width: 153, 
-    height: 243, 
-    padding: const pw.EdgeInsets.all(10), 
+    width: 153,
+    height: 243,
+    padding: const pw.EdgeInsets.all(10),
     decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900, width: 1.5), borderRadius: pw.BorderRadius.circular(6), color: PdfColors.white),
     child: pw.Column(
       mainAxisAlignment: pw.MainAxisAlignment.center,
@@ -523,56 +536,56 @@ pw.Widget buildIdCardBack(Student s, [pw.MemoryImage? logo]){
   );
 }
 
-pw.Page buildIdCardPdfPage(Student s, [pw.MemoryImage? logo, pw.MemoryImage? photo]){ 
+pw.Page buildIdCardPdfPage(Student s, [pw.MemoryImage? logo, pw.MemoryImage? photo]){
   final format = schoolIdCardStyle == IdCardStyle.horizontal
       ? const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm)
       : const PdfPageFormat(53.98 * PdfPageFormat.mm, 85.6 * PdfPageFormat.mm);
   return pw.Page(
-    pageFormat: format, 
-    margin: pw.EdgeInsets.zero, 
+    pageFormat: format,
+    margin: pw.EdgeInsets.zero,
     build: (ctx) => buildIdCardFront(s, logo, photo)
-  ); 
+  );
 }
 
-pw.Page buildIdCardBackPdfPage(Student s, [pw.MemoryImage? logo]){ 
+pw.Page buildIdCardBackPdfPage(Student s, [pw.MemoryImage? logo]){
   final format = schoolIdCardStyle == IdCardStyle.horizontal
       ? const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm)
       : const PdfPageFormat(53.98 * PdfPageFormat.mm, 85.6 * PdfPageFormat.mm);
   return pw.Page(
-    pageFormat: format, 
-    margin: pw.EdgeInsets.zero, 
+    pageFormat: format,
+    margin: pw.EdgeInsets.zero,
     build: (ctx) => buildIdCardBack(s, logo)
-  ); 
+  );
 }
 
-Future<void> printOneIdCard(Student s) async { 
-  final logo=await loadLogoForPdf(); 
-  final photo = await loadStudentPhotoForPdf(s.photoPath); 
-  final pdf = pw.Document(); 
-  pdf.addPage(buildIdCardPdfPage(s, logo, photo)); 
-  pdf.addPage(buildIdCardBackPdfPage(s, logo)); 
+Future<void> printOneIdCard(Student s) async {
+  final logo=await loadLogoForPdf();
+  final photo = await loadStudentPhotoForPdf(s.photoPath);
+  final pdf = pw.Document();
+  pdf.addPage(buildIdCardPdfPage(s, logo, photo));
+  pdf.addPage(buildIdCardBackPdfPage(s, logo));
   final format = schoolIdCardStyle == IdCardStyle.horizontal
       ? const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm)
       : const PdfPageFormat(53.98 * PdfPageFormat.mm, 85.6 * PdfPageFormat.mm);
   await Printing.layoutPdf(
-    onLayout: (f) async => pdf.save(), 
+    onLayout: (f) async => pdf.save(),
     name: "ID_${s.name}",
     format: format,
     dynamicLayout: false,
-  ); 
+  );
 }
 
-Future<void> shareOneIdCardPdf(Student s) async { 
-  final logo=await loadLogoForPdf(); 
-  final photo = await loadStudentPhotoForPdf(s.photoPath); 
-  final pdf = pw.Document(); 
-  pdf.addPage(buildIdCardPdfPage(s, logo, photo)); 
-  pdf.addPage(buildIdCardBackPdfPage(s, logo)); 
-  final bytes = await pdf.save(); 
-  final dir = await getTemporaryDirectory(); 
-  final f = File('${dir.path}/ID_${s.name.replaceAll(' ','_')}.pdf'); 
-  await f.writeAsBytes(bytes); 
-  await Share.shareXFiles([XFile(f.path)], text: "ID Card - ${s.name} - ${s.admissionNo}"); 
+Future<void> shareOneIdCardPdf(Student s) async {
+  final logo=await loadLogoForPdf();
+  final photo = await loadStudentPhotoForPdf(s.photoPath);
+  final pdf = pw.Document();
+  pdf.addPage(buildIdCardPdfPage(s, logo, photo));
+  pdf.addPage(buildIdCardBackPdfPage(s, logo));
+  final bytes = await pdf.save();
+  final dir = await getTemporaryDirectory();
+  final f = File('${dir.path}/ID_${s.name.replaceAll(' ','_')}.pdf');
+  await f.writeAsBytes(bytes);
+  await Share.shareXFiles([XFile(f.path)], text: "ID Card - ${s.name} - ${s.admissionNo}");
 }
 
 Future<void> printAllIdCardsInClass(String cls) async {
@@ -583,7 +596,7 @@ Future<void> printAllIdCardsInClass(String cls) async {
       ? const PdfPageFormat(85.6 * PdfPageFormat.mm, 53.98 * PdfPageFormat.mm)
       : const PdfPageFormat(53.98 * PdfPageFormat.mm, 85.6 * PdfPageFormat.mm);
   await Printing.layoutPdf(
-    onLayout: (f) async => pdf.save(), 
+    onLayout: (f) async => pdf.save(),
     name: "ID_Cards_$cls",
     format: format,
     dynamicLayout: false,
@@ -601,7 +614,7 @@ Future<File> exportResultsToExcel(String cls) async {
   var excel=Excel.createExcel(); Sheet sheet=excel['Results $cls'];
   sheet.appendRow([TextCellValue('Name'),TextCellValue('Admission'),TextCellValue('Class'),TextCellValue('Total'),TextCellValue('Average'),TextCellValue('Position')]);
   final students=schoolStudents.where((s)=>s.studentClass==cls).toList();
-  for(var s in students){ 
+  for(var s in students){
     final scores = resultScores[s.admissionNo] ?? {};
     final hasScores = scores.isNotEmpty;
     sheet.appendRow([
@@ -611,7 +624,7 @@ Future<File> exportResultsToExcel(String cls) async {
       hasScores ? IntCellValue(totalForStudent(s.admissionNo)) : TextCellValue('-'),
       hasScores ? DoubleCellValue(avgForStudent(s.admissionNo)) : TextCellValue('-'),
       hasScores ? TextCellValue(positionSuffix(positionForStudent(s))) : TextCellValue('-')
-    ]); 
+    ]);
   }
   final dir=await getTemporaryDirectory(); final f=File('${dir.path}/Results_$cls.xlsx'); await f.writeAsBytes(excel.encode()!); return f;
 }
@@ -627,9 +640,9 @@ Future<File> exportAttendanceToExcel(String dateKey, String cls) async {
 
 Future<void> saveSchoolDataOffline() async {
   final p=await SharedPreferences.getInstance();
-  await p.setStringList('schoolClasses', schoolClasses); 
-  await p.setStringList('schoolSubjects', schoolSubjects); 
-  await p.setString('schoolTerm', currentTerm); 
+  await p.setStringList('schoolClasses', schoolClasses);
+  await p.setStringList('schoolSubjects', schoolSubjects);
+  await p.setString('schoolTerm', currentTerm);
   await p.setString('schoolSession', currentSession);
   await p.setString('idCardValidTill', idCardValidTill);
   await p.setString('schoolEmergencyNumber', schoolEmergencyNumber);
@@ -640,16 +653,16 @@ Future<void> saveSchoolDataOffline() async {
     await FirebaseFirestore.instance.collection('school_config').doc('classes_and_subjects').set({
       'classes': schoolClasses,
       'subjects': schoolSubjects,
-    });
+    }).timeout(const Duration(seconds: 4));
 
     for (var s in schoolStudents) {
       await FirebaseFirestore.instance.collection('school_students').doc(s.admissionNo.replaceAll('/', '_')).set({
         'name': s.name, 'admissionNo': s.admissionNo, 'studentClass': s.studentClass,
         'gender': s.gender, 'parentPhone': s.parentPhone, 'photoPath': s.photoPath,
         'classTeacherComment': s.classTeacherComment, 'principalComment': s.principalComment
-      });
+      }).timeout(const Duration(seconds: 3));
     }
-    await FirebaseFirestore.instance.collection('school_results').doc('term_scores').set(Map<String, dynamic>.from(resultScores));
+    await FirebaseFirestore.instance.collection('school_results').doc('term_scores').set(Map<String, dynamic>.from(resultScores)).timeout(const Duration(seconds: 4));
   } catch(e){}
 }
 
@@ -660,7 +673,7 @@ Future<void> loadSchoolDataOffline() async {
   currentTerm=p.getString('schoolTerm')??currentTerm; currentSession=p.getString('schoolSession')??currentSession;
   idCardValidTill=p.getString('idCardValidTill')??'June 2028';
   schoolEmergencyNumber=p.getString('schoolEmergencyNumber')??'0800 000 0000';
-  
+
   String? styleStr = p.getString('idCardStyle');
   if(styleStr == 'horizontal') {
     schoolIdCardStyle = IdCardStyle.horizontal;
@@ -671,9 +684,9 @@ Future<void> loadSchoolDataOffline() async {
   final stu=p.getStringList('schoolStudents');
   if(stu!=null&&stu.isNotEmpty){ schoolStudents=stu.map((e){ final m=jsonDecode(e); return Student(name:m['name'],admissionNo:m['adm'],studentClass:m['cls'],gender:m['gender']??'Male',parentPhone:m['phone']??'',teacherNote:m['note']??'',teacherRemark:m['remark']??'',photoPath:m['photo'],classTeacherComment:m['ctComment']??'',principalComment:m['prComment']??''); }).toList(); }
   final res=p.getString('resultScores'); if(res!=null&&res.isNotEmpty){ try{ final d=jsonDecode(res) as Map<String,dynamic>; resultScores=d.map((k,v){ final inner=(v as Map<String,dynamic>).map((sk,sv)=>MapEntry(sk,(sv as List).map((e)=>(e as num).toInt()).toList())); return MapEntry(k,inner); }); }catch(e){} }
-  
+
   try {
-    final configSnap = await FirebaseFirestore.instance.collection('school_config').doc('classes_and_subjects').get();
+    final configSnap = await FirebaseFirestore.instance.collection('school_config').doc('classes_and_subjects').get().timeout(const Duration(seconds: 4));
     if (configSnap.exists && configSnap.data() != null) {
       final data = configSnap.data()!;
       if (data['classes'] != null) {
@@ -684,20 +697,20 @@ Future<void> loadSchoolDataOffline() async {
       }
     }
 
-    final snapStu = await FirebaseFirestore.instance.collection('school_students').get();
+    final snapStu = await FirebaseFirestore.instance.collection('school_students').get().timeout(const Duration(seconds: 4));
     if (snapStu.docs.isNotEmpty) {
       final cloudStudents = snapStu.docs.map((d){
         final m = d.data();
         return Student(name: m['name'] ?? '', admissionNo: m['admissionNo'] ?? '', studentClass: m['studentClass'] ?? '', gender: m['gender'] ?? 'Male', parentPhone: m['parentPhone'] ?? '', photoPath: m['photoPath'], classTeacherComment: m['classTeacherComment'] ?? '', principalComment: m['principalComment'] ?? '');
       }).toList();
-      
+
       for(var cs in cloudStudents) {
         if(!schoolStudents.any((loc) => loc.admissionNo == cs.admissionNo)) {
           schoolStudents.add(cs);
         }
       }
     }
-    final snapRes = await FirebaseFirestore.instance.collection('school_results').doc('term_scores').get();
+    final snapRes = await FirebaseFirestore.instance.collection('school_results').doc('term_scores').get().timeout(const Duration(seconds: 4));
     if (snapRes.exists && snapRes.data() != null) {
       final d = snapRes.data() as Map<String, dynamic>;
       resultScores = d.map((k,v){ final inner=(v as Map<String,dynamic>).map((sk,sv)=>MapEntry(sk,(sv as List).map((e)=>(e as num).toInt()).toList())); return MapEntry(k,inner); });
@@ -714,15 +727,15 @@ Future<void> loadAttendanceOffline() async {
 
 Future<int> syncAttendanceToFirebase() async {
   if(pendingSyncAttendance.isEmpty) return 0; int synced=0;
-  try{ 
-    for(var item in List.from(pendingSyncAttendance)){ 
-      final docId="${item['date']}_${item['class']}_${item['adm']}".replaceAll('/','-'); 
-      await FirebaseFirestore.instance.collection('school_attendance').doc(docId).set({...item,'timestamp':FieldValue.serverTimestamp()}); 
-      pendingSyncAttendance.remove(item); 
-      synced++; 
-    } 
-    await saveAttendanceOffline(); 
-  }catch(e){} 
+  try{
+    for(var item in List.from(pendingSyncAttendance)){
+      final docId="${item['date']}_${item['class']}_${item['adm']}".replaceAll('/','-');
+      await FirebaseFirestore.instance.collection('school_attendance').doc(docId).set({...item,'timestamp':FieldValue.serverTimestamp()}).timeout(const Duration(seconds: 3));
+      pendingSyncAttendance.remove(item);
+      synced++;
+    }
+    await saveAttendanceOffline();
+  }catch(e){}
   return synced;
 }
 
