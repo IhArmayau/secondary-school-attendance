@@ -8,18 +8,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/student.dart';
-
-// External references from main.dart
-external List<String> get schoolSubjects;
-external List<String> get schoolClasses;
-external List<Student> get schoolStudents;
-external Map get resultScores;
-external int totalForStudent(String adm);
-external double avgForStudent(String adm);
-external int positionForStudent(Student s);
-external String positionSuffix(int pos);
-external String get currentTerm;
-external String get currentSession;
+import '../main.dart';
 
 // TODO: Put your REAL OpenRouter key here. Get it from https://openrouter.ai/keys
 // NEVER leave it as "placeholder" - app will always fail.
