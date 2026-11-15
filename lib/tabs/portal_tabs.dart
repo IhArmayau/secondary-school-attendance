@@ -70,7 +70,7 @@ class _LoginScreenState extends State<LoginScreen>{
       final local = await getLocalAdmin(u);
       if (local != null && local['password'] == p) {
         if(u.toUpperCase().contains('PRINCIPAL')){ isPrincipalLoggedIn=true; isAdminLoggedIn=false; } else { isAdminLoggedIn=true; isPrincipalLoggedIn=false; }
-        currentTeacher=null; currentAdminName=local['name']; currentAdminUsername=u.toUpperCase();
+        currentTeacher=null; currentAdminName=formatProfessionalName(local['name']); currentAdminUsername=u.toUpperCase();
         if(!mounted) return; setState(()=>loading=false);
         Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const HomeDashboard())); return;
       }
@@ -149,13 +149,19 @@ class _DashboardHomeState extends State<DashboardHome>{
     final totalStudents = (isAdminLoggedIn || isPrincipalLoggedIn) ? schoolStudents.length : schoolStudents.where((s) => (currentTeacher?.assignedClasses ?? []).contains(s.studentClass)).length;
     final totalTeachers = schoolTeachers.length;
     final todayPresent = schoolStudents.where((s){ final k="${todayKey()}_${s.studentClass}"; return (attendanceMap[k]??[]).contains(s.admissionNo); }).length;
+    // PROFESSIONAL WELCOME - Good Morning, Admin + Date
     String rawName = (isAdminLoggedIn || isPrincipalLoggedIn) ? (currentAdminName ?? (isPrincipalLoggedIn ? 'Principal' : 'Admin')) : (currentTeacher?.name ?? 'Teacher');
-    String formattedWelcomeName = (isAdminLoggedIn || isPrincipalLoggedIn) ? rawName : (rawName.startsWith('Mr.') || rawName.startsWith('Mrs.') || rawName.startsWith('Miss') ? rawName : 'Mr. $rawName');
+    String formattedWelcomeName = formatProfessionalName(rawName);
+    if (!isAdminLoggedIn && !isPrincipalLoggedIn && !formattedWelcomeName.startsWith('Mr.') && !formattedWelcomeName.startsWith('Mrs.') && !formattedWelcomeName.startsWith('Miss')) {
+      formattedWelcomeName = 'Mr. $formattedWelcomeName';
+    }
     return ListView(padding:const EdgeInsets.all(16), children:[
       Container(padding:const EdgeInsets.all(18), decoration:BoxDecoration(color:const Color(0xFF0F5B2E), borderRadius:BorderRadius.circular(16)), child:Column(crossAxisAlignment:CrossAxisAlignment.start, children:[
-        Text("Welcome, $formattedWelcomeName", style:const TextStyle(color:Colors.white,fontSize:20,fontWeight:FontWeight.bold)),
-        Text(isAdminLoggedIn ? "Admin Dashboard" : (isPrincipalLoggedIn ? "Principal Dashboard" : "Teacher Dashboard"), style:const TextStyle(color:Colors.white70)),
-        const SizedBox(height:10),
+        Text(greetingForNow(), style:const TextStyle(color:Colors.white70,fontSize:14)),
+        Text(formattedWelcomeName, style:const TextStyle(color:Colors.white,fontSize:22,fontWeight:FontWeight.bold)),
+        const SizedBox(height:4),
+        Text("${todayDisplayLong()}  •  $currentTerm, $currentSession", style:const TextStyle(color:Colors.white70,fontSize:12)),
+        const SizedBox(height:12),
         Row(children:[ Expanded(child:_statBox("$totalStudents", (isAdminLoggedIn || isPrincipalLoggedIn) ? "Students" : "My Students")), if(isAdminLoggedIn || isPrincipalLoggedIn) ...[ const SizedBox(width:8), Expanded(child:_statBox("$totalTeachers","Teachers")), ], const SizedBox(width:8), Expanded(child:_statBox("$todayPresent", "Present Today")), ]),
       ])),
       const SizedBox(height:16),
@@ -277,8 +283,8 @@ class _IdCardsScreenState extends State<IdCardsScreen>{
 
 class AdminScreen extends StatefulWidget { const AdminScreen({super.key}); @override State<AdminScreen> createState()=>_AdminScreenState(); }
 class _AdminScreenState extends State<AdminScreen>{
-  late TextEditingController _aiKeyCtrl; String _aiSelectedModel = "meta-llama/llama-3.1-8b-instruct:free"; bool _aiShowKey = false;
-  @override void initState() { super.initState(); _aiKeyCtrl = TextEditingController(text: openRouterApiKey); _aiSelectedModel = aiModelOptions.contains(openRouterModel) ? openRouterModel : aiModelOptions.first; }
+  late TextEditingController _aiKeyCtrl; bool _aiShowKey = false;
+  @override void initState() { super.initState(); _aiKeyCtrl = TextEditingController(text: openRouterApiKey); }
   @override void dispose() { _aiKeyCtrl.dispose(); super.dispose(); }
   @override Widget build(BuildContext context){
     return SafeArea(child: Scaffold(appBar:AppBar(title:const Text("Admin Settings"), backgroundColor: const Color(0xFF0F5B2E)), body:ListView(children:[
@@ -298,7 +304,21 @@ class _AdminScreenState extends State<AdminScreen>{
           ListTile(leading:const Icon(Icons.badge, color:Colors.teal), title:Text("Valid Till: $idCardValidTill", style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:const Text("Tap to change - Applies to all ID Cards"), trailing:const Icon(Icons.edit, color:Colors.blue), onTap:() async { final c = TextEditingController(text:idCardValidTill); final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Set ID Card Valid Till"), content:TextField(controller:c, decoration:const InputDecoration(labelText:"e.g June 2028 / July 2029")), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))])); if(ok==true && c.text.isNotEmpty){ setState(()=> idCardValidTill=c.text.trim()); await saveSchoolDataOffline(); } }),
           ListTile(leading: const Icon(Icons.emergency, color: kProRed), title: Text("Emergency Number: $schoolEmergencyNumber", style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: const Text("This number prints on BACK of every ID Card"), trailing: const Icon(Icons.edit, color: Colors.blue), onTap: () async { final c = TextEditingController(text: schoolEmergencyNumber); final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: const Text("Emergency Number for ID Card"), content: TextField(controller: c, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: "e.g 0803 456 7890")), actions: [ TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("Cancel")), ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text("Save")), ], )); if (ok == true && c.text.isNotEmpty) { setState(() => schoolEmergencyNumber = c.text.trim()); await saveSchoolDataOffline(); if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Emergency updated to $schoolEmergencyNumber - Reprint ID Cards to see it"))); } }),
           const Divider(),
-          Container(margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.green[50], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.green.shade200)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Row(children: [Icon(Icons.smart_toy, color: Color(0xFF0F5B2E)), SizedBox(width: 8), Text("AI Settings - OpenRouter", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17))]), const SizedBox(height: 4), const Text("Admin controls AI here. Teachers cannot see this key.", style: TextStyle(fontSize: 12, color: Colors.black54)), const SizedBox(height: 12), Row(children: [ Expanded(child: Text(openRouterApiKey.isEmpty ? "Status: OFFLINE - No key yet" : "Status: READY - Key saved", style: TextStyle(fontWeight: FontWeight.bold, color: openRouterApiKey.isEmpty ? Colors.orange[800] : Colors.green[800], fontSize: 12))), if (openRouterApiKey.isNotEmpty) TextButton(onPressed: () async { setState(() { _aiKeyCtrl.text = ""; }); await saveAiSettings("", _aiSelectedModel); setState((){}); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("AI Key removed - AI is now OFFLINE"))); }, child: const Text("Clear Key", style: TextStyle(color: kProRed, fontSize: 12))), ]), const SizedBox(height: 8), TextField(controller: _aiKeyCtrl, obscureText: !_aiShowKey, decoration: InputDecoration(labelText: "OpenRouter API Key (sk-or-v1-...)", hintText: "Paste key from openrouter.ai/keys", border: const OutlineInputBorder(), prefixIcon: const Icon(Icons.key), suffixIcon: IconButton(icon: Icon(_aiShowKey ? Icons.visibility_off : Icons.visibility), onPressed: () => setState(() => _aiShowKey = !_aiShowKey)), filled: true, fillColor: Colors.white)), const SizedBox(height: 12), DropdownButtonFormField<String>(value: _aiSelectedModel, decoration: const InputDecoration(labelText: "AI Model", border: OutlineInputBorder(), prefixIcon: Icon(Icons.model_training), filled: true, fillColor: Colors.white), items: aiModelOptions.map((m) => DropdownMenuItem(value: m, child: Text(m, style: const TextStyle(fontSize: 12)))).toList(), onChanged: (v) { if (v != null) setState(() => _aiSelectedModel = v); }), const SizedBox(height: 12), SizedBox(width: double.infinity, child: ElevatedButton.icon(icon: const Icon(Icons.save, color: Colors.white), label: const Text("SAVE AI SETTINGS", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E), padding: const EdgeInsets.symmetric(vertical: 13)), onPressed: () async { if (_aiKeyCtrl.text.trim().isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Paste API Key first"))); return; } await saveAiSettings(_aiKeyCtrl.text.trim(), _aiSelectedModel); setState((){}); if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("AI Settings Saved! Model: $_aiSelectedModel"))); }, )), ])),
+          // AI SETTINGS - API KEY ONLY, NO MODEL NAME, NO DROPDOWN
+          Container(margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.green[50], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.green.shade200)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Row(children: [Icon(Icons.smart_toy, color: Color(0xFF0F5B2E)), SizedBox(width: 8), Text("AI Settings", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17))]),
+            const SizedBox(height: 4),
+            const Text("Manage FSTC AI Assistant. Teachers cannot see this key.", style: TextStyle(fontSize: 12, color: Colors.black54)),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(child: Text(openRouterApiKey.isEmpty ? "Status: OFFLINE - No key yet" : "Status: READY - AI is active", style: TextStyle(fontWeight: FontWeight.bold, color: openRouterApiKey.isEmpty ? Colors.orange[800] : Colors.green[800], fontSize: 12))),
+              if (openRouterApiKey.isNotEmpty) TextButton(onPressed: () async { setState(() { _aiKeyCtrl.text = ""; }); await saveAiSettings(""); setState((){}); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("AI Key removed - AI is now OFFLINE"))); }, child: const Text("Clear Key", style: TextStyle(color: kProRed, fontSize: 12))),
+            ]),
+            const SizedBox(height: 12),
+            TextField(controller: _aiKeyCtrl, obscureText: !_aiShowKey, decoration: InputDecoration(labelText: "API Key", hintText: "Paste key here", border: const OutlineInputBorder(), prefixIcon: const Icon(Icons.key), suffixIcon: IconButton(icon: Icon(_aiShowKey ? Icons.visibility_off : Icons.visibility), onPressed: () => setState(() => _aiShowKey = !_aiShowKey)), filled: true, fillColor: Colors.white)),
+            const SizedBox(height: 12),
+            SizedBox(width: double.infinity, child: ElevatedButton.icon(icon: const Icon(Icons.save, color: Colors.white), label: const Text("SAVE AI SETTINGS", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E), padding: const EdgeInsets.symmetric(vertical: 13)), onPressed: () async { if (_aiKeyCtrl.text.trim().isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Paste API Key first"))); return; } await saveAiSettings(_aiKeyCtrl.text.trim()); setState((){}); if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("AI Settings Saved!"))); }, )),
+          ])),
           const Divider(),
           const Padding(padding:EdgeInsets.all(16), child:Text("Teachers", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
           for(var t in List.from(schoolTeachers)) ListTile(leading: CircleAvatar(child: Text(getDisplayInitial(t.name))), title: Text(t.name, style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: Text("${t.username} • ${t.assignedClasses.join(', ')} • ${t.assignedSubjects.join(', ')}${t.isClassTeacher ? ' • Class Teacher' : ''}"), trailing: Row(mainAxisSize: MainAxisSize.min, children: [ IconButton(icon: const Icon(Icons.edit, color: Colors.blue), onPressed: () => _editTeacher(t)), IconButton(icon: const Icon(Icons.delete, color: kProRed), onPressed: () async { final username = t.username; setState(() => schoolTeachers.remove(t)); await saveTeachersOffline(); try { await FirebaseFirestore.instance.collection('school_teachers').doc(username).delete().timeout(const Duration(seconds: 3)); } catch (e) {} }), ], )),
