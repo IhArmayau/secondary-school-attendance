@@ -19,18 +19,12 @@ import 'tabs/portal_tabs.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  // 1. Try Firebase, but NEVER block app if it fails / no internet
   try {
     await Firebase.initializeApp().timeout(const Duration(seconds: 3));
   } catch (e) {
     debugPrint("Firebase initialization warning: $e");
   }
-
-  // 2. SHOW APP IMMEDIATELY - This fixes blank grey screen
   runApp(const SchoolApp());
-
-  // 3. Load data in BACKGROUND after app is showing
   Future.microtask(() async {
     try {
       await loadAiSettings().timeout(const Duration(seconds: 3));
@@ -67,7 +61,6 @@ String adminDashboardFilter = 'All';
 String idCardValidTill = 'June 2028';
 String schoolEmergencyNumber = '0800 000 0000';
 
-// --- AI SETTINGS - Admin controls this from Admin Dashboard ---
 String openRouterApiKey = "";
 String openRouterModel = "meta-llama/llama-3.1-8b-instruct:free";
 
@@ -179,8 +172,6 @@ Future<void> cacheAdminOffline(String username, String password, String name, St
 Future<bool> checkAdminLogin(String username, String password) async {
   final u = username.trim().toUpperCase();
   final p = password.trim();
-
-  // 1. Try offline first - instant, works without internet
   final prefs = await SharedPreferences.getInstance();
   final raw = prefs.getString('offline_admins_map');
   if (raw != null) {
@@ -198,8 +189,6 @@ Future<bool> checkAdminLogin(String username, String password) async {
       }
     } catch (_) {}
   }
-
-  // 2. Try Firebase with timeout - never hang
   try {
     final snap = await FirebaseFirestore.instance.collection('school_admins').where('username', isEqualTo: u).get().timeout(const Duration(seconds: 4));
     if (snap.docs.isNotEmpty) {
@@ -215,7 +204,6 @@ Future<bool> checkAdminLogin(String username, String password) async {
       }
     }
   } catch (e) {}
-
   if (u == defaultAdminUser && p == defaultAdminPass) {
     currentAdminName = 'College Admin (Offline)';
     currentAdminUsername = u;
@@ -366,6 +354,7 @@ Future<void> openWhatsAppForStudent(Student s, BuildContext context) async {
   await shareReportToParentWhatsApp(s);
 }
 
+// ================= REPORT SHEET - WITH QR CODE LIKE ID CARD =================
 pw.Page buildReportSheetPage(Student s, [pw.MemoryImage? logo]){
   final scores=resultScores[s.admissionNo]??{};
   final total=totalForStudent(s.admissionNo);
@@ -373,21 +362,60 @@ pw.Page buildReportSheetPage(Student s, [pw.MemoryImage? logo]){
   final avg=hasScores ? avgForStudent(s.admissionNo) : 0.0;
   final pos=hasScores ? positionForStudent(s) : 0;
   final totalStudents=totalInClass(s.studentClass);
+  final qrData = "${s.admissionNo}|${s.name}|${s.studentClass}|$currentTerm|$currentSession|Total:$total|Avg:${hasScores ? avg.toStringAsFixed(1) : '-'}";
 
   return pw.Page(pageFormat:PdfPageFormat.a4, margin:const pw.EdgeInsets.all(20), build:(context){
     return pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start, children:[
-      pw.Center(child: pdfLogoWidget(logo, 55)),
-      pw.SizedBox(height: 6),
-      pw.Center(child:pw.Text(schoolNameCaps, style:pw.TextStyle(fontSize:15,fontWeight:pw.FontWeight.bold,color:PdfColors.green900))),
-      pw.Center(child:pw.Text(schoolAddress, style:const pw.TextStyle(fontSize:10,color:PdfColors.grey700))),
+      pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children: [
+          pw.Expanded(
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.center,
+              children: [
+                pdfLogoWidget(logo, 55),
+                pw.SizedBox(height: 6),
+                pw.Text(schoolNameCaps, style:pw.TextStyle(fontSize:15,fontWeight:pw.FontWeight.bold,color:PdfColors.green900), textAlign: pw.TextAlign.center),
+                pw.Text(schoolAddress, style: const pw.TextStyle(fontSize:10,color:PdfColors.grey700)),
+              ],
+            ),
+          ),
+          pw.SizedBox(width: 10),
+          pw.Column(
+            children: [
+              pw.BarcodeWidget(barcode: pw.Barcode.qrCode(), data: qrData, width: 68, height: 68),
+              pw.SizedBox(height: 2),
+              pw.Text("SCAN TO VERIFY", style: pw.TextStyle(fontSize: 6, fontWeight: pw.FontWeight.bold, color: PdfColors.green900)),
+              pw.Text(s.admissionNo, style: const pw.TextStyle(fontSize: 6, color: PdfColors.grey700)),
+            ],
+          ),
+        ],
+      ),
       pw.Divider(thickness:2,color:PdfColors.green900),
       pw.Center(child:pw.Text("$currentTerm REPORT SHEET - $currentSession", style:pw.TextStyle(fontSize:13,fontWeight:pw.FontWeight.bold))),
       pw.SizedBox(height:10),
-      pw.Text("Name: ${s.name}"), pw.Text("Admission No: ${s.admissionNo}"), pw.Text("Class: ${s.studentClass}"), pw.Text("Gender: ${s.gender}"), pw.Text("No. in Class: $totalStudents"),
+      pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children: [
+          pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+            pw.Text("Name: ${s.name}"), pw.Text("Admission No: ${s.admissionNo}"), pw.Text("Class: ${s.studentClass}"),
+          ]),
+          pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+            pw.Text("Gender: ${s.gender}"), pw.Text("No. in Class: $totalStudents"),
+          ]),
+        ],
+      ),
       pw.SizedBox(height:8),
-      pw.Text("Total: ${hasScores ? total.toString() : '-'}"),
-      pw.Text("Average: ${hasScores ? avg.toStringAsFixed(1) : '-'}"),
-      pw.Text("Position: ${hasScores ? '${positionSuffix(pos)} / $totalStudents' : '-'}"),
+      pw.Row(
+        children: [
+          pw.Expanded(child: pw.Container(padding: const pw.EdgeInsets.all(6), decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900)), child: pw.Text("Total: ${hasScores ? total.toString() : '-'}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold)))),
+          pw.SizedBox(width: 6),
+          pw.Expanded(child: pw.Container(padding: const pw.EdgeInsets.all(6), decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900)), child: pw.Text("Average: ${hasScores ? avg.toStringAsFixed(1) : '-'}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold)))),
+          pw.SizedBox(width: 6),
+          pw.Expanded(child: pw.Container(padding: const pw.EdgeInsets.all(6), decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.green900)), child: pw.Text("Position: ${hasScores ? '${positionSuffix(pos)} / $totalStudents' : '-'}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold)))),
+        ],
+      ),
       pw.SizedBox(height:8),
       pw.Table(border:pw.TableBorder.all(color:PdfColors.grey400), children:[
         pw.TableRow(children:[pw.Text("Subject"),pw.Text("CA"),pw.Text("Exam"),pw.Text("Total"),pw.Text("Grade"),pw.Text("Remark")]),
@@ -409,6 +437,15 @@ pw.Page buildReportSheetPage(Student s, [pw.MemoryImage? logo]){
       pw.SizedBox(height: 8),
       pw.Text("Next Term Begins: __________________    Fees Paid: __________________"), pw.SizedBox(height:14),
       pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween, children:[pw.Text("Class Teacher Sign: __________"), pw.Text("Principal Sign: __________")]),
+      pw.SizedBox(height: 12),
+      pw.Divider(color: PdfColors.grey300),
+      pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children: [
+          pw.Text("FSTC JALINGO - Verify by scanning QR Code", style: const pw.TextStyle(fontSize: 7, color: PdfColors.grey700)),
+          pw.Text("Emergency: $schoolEmergencyNumber", style: const pw.TextStyle(fontSize: 7, color: PdfColors.grey700)),
+        ],
+      ),
     ]);
   });
 }
@@ -687,7 +724,6 @@ Future<void> saveSchoolDataOffline() async {
       'classes': schoolClasses,
       'subjects': schoolSubjects,
     }).timeout(const Duration(seconds: 4));
-
     for (var s in schoolStudents) {
       await FirebaseFirestore.instance.collection('school_students').doc(s.admissionNo.replaceAll('/', '_')).set({
         'name': s.name, 'admissionNo': s.admissionNo, 'studentClass': s.studentClass,
@@ -706,18 +742,15 @@ Future<void> loadSchoolDataOffline() async {
   currentTerm=p.getString('schoolTerm')??currentTerm; currentSession=p.getString('schoolSession')??currentSession;
   idCardValidTill=p.getString('idCardValidTill')??'June 2028';
   schoolEmergencyNumber=p.getString('schoolEmergencyNumber')??'0800 000 0000';
-
   String? styleStr = p.getString('idCardStyle');
   if(styleStr == 'horizontal') {
     schoolIdCardStyle = IdCardStyle.horizontal;
   } else {
     schoolIdCardStyle = IdCardStyle.vertical;
   }
-
   final stu=p.getStringList('schoolStudents');
   if(stu!=null&&stu.isNotEmpty){ schoolStudents=stu.map((e){ final m=jsonDecode(e); return Student(name:m['name'],admissionNo:m['adm'],studentClass:m['cls'],gender:m['gender']??'Male',parentPhone:m['phone']??'',teacherNote:m['note']??'',teacherRemark:m['remark']??'',photoPath:m['photo'],classTeacherComment:m['ctComment']??'',principalComment:m['prComment']??''); }).toList(); }
   final res=p.getString('resultScores'); if(res!=null&&res.isNotEmpty){ try{ final d=jsonDecode(res) as Map<String,dynamic>; resultScores=d.map((k,v){ final inner=(v as Map<String,dynamic>).map((sk,sv)=>MapEntry(sk,(sv as List).map((e)=>(e as num).toInt()).toList())); return MapEntry(k,inner); }); }catch(e){} }
-
   try {
     final configSnap = await FirebaseFirestore.instance.collection('school_config').doc('classes_and_subjects').get().timeout(const Duration(seconds: 4));
     if (configSnap.exists && configSnap.data() != null) {
@@ -729,14 +762,12 @@ Future<void> loadSchoolDataOffline() async {
         schoolSubjects = List<String>.from(data['subjects']);
       }
     }
-
     final snapStu = await FirebaseFirestore.instance.collection('school_students').get().timeout(const Duration(seconds: 4));
     if (snapStu.docs.isNotEmpty) {
       final cloudStudents = snapStu.docs.map((d){
         final m = d.data();
         return Student(name: m['name'] ?? '', admissionNo: m['admissionNo'] ?? '', studentClass: m['studentClass'] ?? '', gender: m['gender'] ?? 'Male', parentPhone: m['parentPhone'] ?? '', photoPath: m['photoPath'], classTeacherComment: m['classTeacherComment'] ?? '', principalComment: m['principalComment'] ?? '');
       }).toList();
-
       for(var cs in cloudStudents) {
         if(!schoolStudents.any((loc) => loc.admissionNo == cs.admissionNo)) {
           schoolStudents.add(cs);
