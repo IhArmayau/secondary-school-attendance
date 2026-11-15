@@ -33,6 +33,9 @@ void main() async {
   // 3. Load data in BACKGROUND after app is showing
   Future.microtask(() async {
     try {
+      await loadAiSettings().timeout(const Duration(seconds: 3));
+    } catch (e) {}
+    try {
       await loadSchoolDataOffline().timeout(const Duration(seconds: 6));
     } catch (e) {
       debugPrint("Offline loading warning: $e");
@@ -63,6 +66,32 @@ String schoolAddress = 'Jalingo - Taraba State';
 String adminDashboardFilter = 'All';
 String idCardValidTill = 'June 2028';
 String schoolEmergencyNumber = '0800 000 0000';
+
+// --- AI SETTINGS - Admin controls this from Admin Dashboard ---
+String openRouterApiKey = "";
+String openRouterModel = "meta-llama/llama-3.1-8b-instruct:free";
+
+List<String> aiModelOptions = [
+  'meta-llama/llama-3.1-8b-instruct:free',
+  'google/gemini-2.0-flash-001',
+  'openai/gpt-4o-mini',
+  'anthropic/claude-3.5-sonnet',
+  'mistralai/mistral-7b-instruct:free',
+];
+
+Future<void> loadAiSettings() async {
+  final p = await SharedPreferences.getInstance();
+  openRouterApiKey = p.getString('openRouterApiKey') ?? "";
+  openRouterModel = p.getString('openRouterModel') ?? "meta-llama/llama-3.1-8b-instruct:free";
+}
+
+Future<void> saveAiSettings(String key, String model) async {
+  openRouterApiKey = key.trim();
+  openRouterModel = model;
+  final p = await SharedPreferences.getInstance();
+  await p.setString('openRouterApiKey', openRouterApiKey);
+  await p.setString('openRouterModel', openRouterModel);
+}
 
 pw.MemoryImage? cachedPdfLogo;
 Future<pw.MemoryImage?> loadLogoForPdf() async {
