@@ -62,28 +62,25 @@ String idCardValidTill = 'June 2028';
 String schoolEmergencyNumber = '0800 000 0000';
 
 String openRouterApiKey = "";
-String openRouterModel = "meta-llama/llama-3.1-8b-instruct:free";
-
-List<String> aiModelOptions = [
-  'meta-llama/llama-3.1-8b-instruct:free',
-  'google/gemini-2.0-flash-001',
-  'openai/gpt-4o-mini',
-  'anthropic/claude-3.5-sonnet',
-  'mistralai/mistral-7b-instruct:free',
-];
+// LOCKED - Professional: Only GPT-4o Mini. No model picker.
+const String lockedAiModel = "openai/gpt-4o-mini";
+String openRouterModel = lockedAiModel;
 
 Future<void> loadAiSettings() async {
   final p = await SharedPreferences.getInstance();
   openRouterApiKey = p.getString('openRouterApiKey') ?? "";
-  openRouterModel = p.getString('openRouterModel') ?? "meta-llama/llama-3.1-8b-instruct:free";
+  // Force locked model - ignore any old saved model (Llama, Gemini, etc.)
+  openRouterModel = lockedAiModel;
+  await p.setString('openRouterModel', lockedAiModel);
 }
 
-Future<void> saveAiSettings(String key, String model) async {
+// Second param kept optional so old calls still compile, but it is IGNORED - model is locked.
+Future<void> saveAiSettings(String key, [String? ignoredModel]) async {
   openRouterApiKey = key.trim();
-  openRouterModel = model;
+  openRouterModel = lockedAiModel;
   final p = await SharedPreferences.getInstance();
   await p.setString('openRouterApiKey', openRouterApiKey);
-  await p.setString('openRouterModel', openRouterModel);
+  await p.setString('openRouterModel', lockedAiModel);
 }
 
 pw.MemoryImage? cachedPdfLogo;
@@ -128,8 +125,50 @@ pw.Widget pdfStudentPhotoWidget(pw.MemoryImage? photo, String name, double size)
   );
 }
 
+// ================= PROFESSIONAL WELCOME HELPERS =================
+String formatProfessionalName(String raw) {
+  String n = raw.trim();
+  if (n.isEmpty) return "Admin";
+  if (n.toUpperCase() == "ADMIN") return "Admin";
+  if (n.toUpperCase() == "PRINCIPAL") return "Principal";
+  if (n.toUpperCase().contains("COLLEGE ADMIN")) return "Admin";
+  if (n.toUpperCase().contains("(OFFLINE)")) {
+    n = n.replaceAll(RegExp(r'\(offline\)', caseSensitive: false), '').trim();
+    if (n.isEmpty) return "Admin";
+  }
+  String prefix = "";
+  if (n.startsWith("Mr. ")) { prefix = "Mr. "; n = n.substring(4); }
+  else if (n.startsWith("Mrs. ")) { prefix = "Mrs. "; n = n.substring(5); }
+  else if (n.startsWith("Miss ")) { prefix = "Miss "; n = n.substring(6); }
+  else if (n.toUpperCase().startsWith("MR ")) { prefix = "Mr. "; n = n.substring(3); }
+  else if (n.toUpperCase().startsWith("MRS ")) { prefix = "Mrs. "; n = n.substring(4); }
+  final parts = n.toLowerCase().split(' ').where((e) => e.isNotEmpty).toList();
+  final formatted = parts.map((p) {
+    if (p.contains("'")) {
+      final sub = p.split("'");
+      return sub[0][0].toUpperCase() + sub[0].substring(1) + "'" + (sub.length > 1 ? sub[1] : "");
+    }
+    return p[0].toUpperCase() + p.substring(1);
+  }).join(' ');
+  return "$prefix$formatted".trim();
+}
+
+String greetingForNow() {
+  final hour = DateTime.now().hour;
+  if (hour < 12) return "Good Morning";
+  if (hour < 17) return "Good Afternoon";
+  return "Good Evening";
+}
+
+String todayDisplayLong() {
+  final n = DateTime.now();
+  const weekdays = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return "${weekdays[n.weekday - 1]}, ${n.day} ${months[n.month - 1]} ${n.year}";
+}
+
 String getDisplayInitial(String fullName){
-  String n = fullName.trim();
+  String n = formatProfessionalName(fullName);
   if(n.startsWith('Mr. ')) n = n.substring(4);
   if(n.startsWith('Mrs. ')) n = n.substring(5);
   if(n.startsWith('Miss ')) n = n.substring(6);
@@ -163,7 +202,7 @@ Future<void> cacheAdminOffline(String username, String password, String name, St
   final Map<String, dynamic> admins = jsonDecode(raw);
   admins[username.trim().toUpperCase()] = {
     'password': password.trim(),
-    'name': name.trim(),
+    'name': formatProfessionalName(name),
     'docId': docId,
   };
   await p.setString('offline_admins_map', jsonEncode(admins));
@@ -179,7 +218,7 @@ Future<bool> checkAdminLogin(String username, String password) async {
       final Map<String, dynamic> admins = jsonDecode(raw);
       if (admins.containsKey(u)) {
         if (admins[u]['password'] == p) {
-          currentAdminName = admins[u]['name'] ?? u;
+          currentAdminName = formatProfessionalName(admins[u]['name'] ?? u);
           currentAdminUsername = u;
           currentAdminDocId = admins[u]['docId'];
           return true;
@@ -194,7 +233,7 @@ Future<bool> checkAdminLogin(String username, String password) async {
     if (snap.docs.isNotEmpty) {
       final data = snap.docs.first.data();
       if (data['password'] == p) {
-        currentAdminName = data['name'] ?? u;
+        currentAdminName = formatProfessionalName(data['name'] ?? u);
         currentAdminUsername = u;
         currentAdminDocId = snap.docs.first.id;
         await cacheAdminOffline(u, p, currentAdminName!, currentAdminDocId);
@@ -205,7 +244,7 @@ Future<bool> checkAdminLogin(String username, String password) async {
     }
   } catch (e) {}
   if (u == defaultAdminUser && p == defaultAdminPass) {
-    currentAdminName = 'College Admin (Offline)';
+    currentAdminName = 'Admin';
     currentAdminUsername = u;
     currentAdminDocId = null;
     return true;
@@ -245,7 +284,7 @@ Future<bool> changeAdminPassword(String oldPass, String newPass) async {
 Future<void> saveNewAdminToFirebase(String username, String password, String name) async {
   final u = username.trim().toUpperCase();
   final p = password.trim();
-  final n = name.trim();
+  final n = formatProfessionalName(name);
   String? docId;
   try {
     final doc = await FirebaseFirestore.instance.collection('school_admins').add({
@@ -354,7 +393,6 @@ Future<void> openWhatsAppForStudent(Student s, BuildContext context) async {
   await shareReportToParentWhatsApp(s);
 }
 
-// ================= REPORT SHEET - WITH QR CODE LIKE ID CARD =================
 pw.Page buildReportSheetPage(Student s, [pw.MemoryImage? logo]){
   final scores=resultScores[s.admissionNo]??{};
   final total=totalForStudent(s.admissionNo);
@@ -363,7 +401,6 @@ pw.Page buildReportSheetPage(Student s, [pw.MemoryImage? logo]){
   final pos=hasScores ? positionForStudent(s) : 0;
   final totalStudents=totalInClass(s.studentClass);
   final qrData = "${s.admissionNo}|${s.name}|${s.studentClass}|$currentTerm|$currentSession|Total:$total|Avg:${hasScores ? avg.toStringAsFixed(1) : '-'}";
-
   return pw.Page(pageFormat:PdfPageFormat.a4, margin:const pw.EdgeInsets.all(20), build:(context){
     return pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start, children:[
       pw.Row(
@@ -459,7 +496,7 @@ Future<void> shareReportToParentWhatsApp(Student s) async {
 }
 
 Widget scoreText(List? existing){
-  if(existing==null) return const Text("-", style:TextStyle(fontWeight:FontWeight.bold,color:Colors.red,fontSize:12));
+  if(existing==null) return const Text("-", style:TextStyle(fontWeight:FontWeight.bold,color:Color(0xFFB42318),fontSize:12));
   final total= (existing[0] as num).toInt() + (existing[1] as num).toInt();
   return Text("$total - ${gradeFor(total)}", style:const TextStyle(fontWeight:FontWeight.bold));
 }
