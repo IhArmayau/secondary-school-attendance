@@ -263,38 +263,64 @@ class _AiLessonPlanTabState extends State<AiLessonPlanTab> {
     setState(fn);
   }
 
+  // MULTI-PAGE SCAN - 1 page or many pages
   Future<void> _scanTextbookWithOcr() async {
     final picker = ImagePicker();
-    final source = await showDialog<ImageSource>(
+    final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text("Scan Textbook"),
-        content: const Text("Take photo of textbook page or pick from gallery"),
+        content: const Text("How many pages do you want to scan?"),
         actions: [
-          TextButton.icon(icon: const Icon(Icons.camera_alt), label: const Text("Camera"), onPressed: () => Navigator.pop(ctx, ImageSource.camera)),
-          TextButton.icon(icon: const Icon(Icons.photo), label: const Text("Gallery"), onPressed: () => Navigator.pop(ctx, ImageSource.gallery)),
+          TextButton.icon(icon: const Icon(Icons.camera_alt), label: const Text("Camera - 1 Page"), onPressed: () => Navigator.pop(ctx, "camera")),
+          TextButton.icon(icon: const Icon(Icons.photo), label: const Text("Gallery - 1 Page"), onPressed: () => Navigator.pop(ctx, "gallery1")),
+          TextButton.icon(icon: const Icon(Icons.collections), label: const Text("Gallery - Many Pages"), onPressed: () => Navigator.pop(ctx, "galleryMany")),
         ],
       ),
     );
-    if (source == null) return;
-    final pickedFile = await picker.pickImage(source: source, imageQuality: 85);
-    if (pickedFile == null) return;
+    if (choice == null) return;
+    List<XFile> files = [];
+    try {
+      if (choice == "camera") {
+        final f = await picker.pickImage(source: ImageSource.camera, imageQuality: 85);
+        if (f != null) files = [f];
+      } else if (choice == "gallery1") {
+        final f = await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+        if (f != null) files = [f];
+      } else {
+        files = await picker.pickMultiImage(imageQuality: 85);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Pick error: $e")));
+      return;
+    }
+    if (files.isEmpty) return;
     _safeSetState(() { _loading = true; });
     try {
-      final inputImage = InputImage.fromFilePath(pickedFile.path);
       final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
-      final recognizedText = await textRecognizer.processImage(inputImage).timeout(const Duration(seconds: 15));
+      final buf = StringBuffer();
+      for (int i = 0; i < files.length; i++) {
+        final inputImage = InputImage.fromFilePath(files[i].path);
+        final recognized = await textRecognizer.processImage(inputImage).timeout(const Duration(seconds: 15));
+        final t = recognized.text.trim();
+        if (t.isNotEmpty) {
+          buf.writeln("\n--- PAGE ${i + 1} ---");
+          buf.writeln(t);
+        }
+      }
       await textRecognizer.close();
+      final allText = buf.toString().trim();
       _safeSetState(() {
-        _scannedOcrText = recognizedText.text.trim();
-        if (_scannedOcrText != null && _scannedOcrText!.isNotEmpty) {
-          final lines = _scannedOcrText!.split('\n').where((l) => l.trim().length > 3).toList();
+        _scannedOcrText = allText;
+        if (allText.isNotEmpty) {
+          final lines = allText.split('\n').where((l) => l.trim().length > 3 && !l.contains("--- PAGE")).toList();
           if (lines.isNotEmpty) _topicController.text = lines.first.trim();
         }
         _loading = false;
       });
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_scannedOcrText == null || _scannedOcrText!.isEmpty ? "No text found. Try clearer photo." : "Textbook scanned! Topic filled. Edit it if needed.")));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(allText.isEmpty ? "No text found. Try clearer photo." : "Scanned ${files.length} page(s)! Topic filled. Edit if needed.")));
     } on TimeoutException {
       _safeSetState(() { _loading = false; });
       if (!mounted) return;
@@ -360,8 +386,10 @@ Teacher summarizes lesson and corrects learners' notes.""";
       return;
     }
     try {
+      final scannedPart = (_scannedOcrText != null && _scannedOcrText!.isNotEmpty) ? "\nTextbook Content Scanned (use this as source, do not copy word for word):\n$_scannedOcrText\n" : "";
       final prompt = "Act as an expert Nigerian curriculum educator at FSTC Jalingo. Create a detailed professional 40-minute LESSON PLAN (not just note) for:\n"
           "School: FSTC Jalingo, Class: $_selectedClass, Subject: $_selectedSubject, Term: $_selectedTerm, Session: $currentSession, Topic: $topic.\n"
+          "$scannedPart"
           "IMPORTANT FORMATTING: Do NOT use ** or # or markdown symbols. Use plain text only with clear headings. No asterisks.\n"
           "Use NERDC Nigerian curriculum format. Average Age: SS1 is 16 years, SS2 is 17 years, SS3 is 18 years, JSS1 is 12 years, JSS2 is 13 years, JSS3 is 14 years. Use correct age for this class.\n"
           "Include:\n"
@@ -422,7 +450,7 @@ Teacher summarizes lesson and corrects learners' notes.""";
   }
 }
 
-// ================= LESSON NOTE TAB =================
+// ================= LESSON NOTE TAB - NOW WITH MULTI-PAGE SCAN =================
 class AiLessonNoteTab extends StatefulWidget {
   const AiLessonNoteTab({super.key});
   @override
@@ -433,6 +461,7 @@ class _AiLessonNoteTabState extends State<AiLessonNoteTab> {
   final _topicController = TextEditingController();
   bool _loading = false;
   String _generatedNote = "";
+  String? _scannedOcrText;
   String _selectedClass = 'SS1A';
   String _selectedSubject = 'English';
   String _noteLength = 'Short Note';
@@ -455,6 +484,75 @@ class _AiLessonNoteTabState extends State<AiLessonNoteTab> {
   void _safeSetState(VoidCallback fn) {
     if (!mounted) return;
     setState(fn);
+  }
+
+  // MULTI-PAGE SCAN - SAME AS LESSON PLAN
+  Future<void> _scanTextbookWithOcr() async {
+    final picker = ImagePicker();
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text("Scan Textbook"),
+        content: const Text("How many pages do you want to scan?"),
+        actions: [
+          TextButton.icon(icon: const Icon(Icons.camera_alt), label: const Text("Camera - 1 Page"), onPressed: () => Navigator.pop(ctx, "camera")),
+          TextButton.icon(icon: const Icon(Icons.photo), label: const Text("Gallery - 1 Page"), onPressed: () => Navigator.pop(ctx, "gallery1")),
+          TextButton.icon(icon: const Icon(Icons.collections), label: const Text("Gallery - Many Pages"), onPressed: () => Navigator.pop(ctx, "galleryMany")),
+        ],
+      ),
+    );
+    if (choice == null) return;
+    List<XFile> files = [];
+    try {
+      if (choice == "camera") {
+        final f = await picker.pickImage(source: ImageSource.camera, imageQuality: 85);
+        if (f != null) files = [f];
+      } else if (choice == "gallery1") {
+        final f = await picker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+        if (f != null) files = [f];
+      } else {
+        files = await picker.pickMultiImage(imageQuality: 85);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Pick error: $e")));
+      return;
+    }
+    if (files.isEmpty) return;
+    _safeSetState(() { _loading = true; });
+    try {
+      final textRecognizer = TextRecognizer(script: TextRecognitionScript.latin);
+      final buf = StringBuffer();
+      for (int i = 0; i < files.length; i++) {
+        final inputImage = InputImage.fromFilePath(files[i].path);
+        final recognized = await textRecognizer.processImage(inputImage).timeout(const Duration(seconds: 15));
+        final t = recognized.text.trim();
+        if (t.isNotEmpty) {
+          buf.writeln("\n--- PAGE ${i + 1} ---");
+          buf.writeln(t);
+        }
+      }
+      await textRecognizer.close();
+      final allText = buf.toString().trim();
+      _safeSetState(() {
+        _scannedOcrText = allText;
+        if (allText.isNotEmpty) {
+          final lines = allText.split('\n').where((l) => l.trim().length > 3 && !l.contains("--- PAGE")).toList();
+          if (lines.isNotEmpty) _topicController.text = lines.first.trim();
+        }
+        _loading = false;
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(allText.isEmpty ? "No text found. Try clearer photo." : "Scanned ${files.length} page(s)! Topic filled. Edit if needed.")));
+    } on TimeoutException {
+      _safeSetState(() { _loading = false; });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("OCR timed out. Try clearer photo with good light.")));
+    } catch (e) {
+      _safeSetState(() { _loading = false; });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("OCR Error: $e")));
+    }
   }
 
   String _buildOfflineNote(String topic, {bool detailed = false}) {
@@ -562,8 +660,10 @@ ASSIGNMENT:
       return;
     }
     try {
+      final scannedPart = (_scannedOcrText != null && _scannedOcrText!.isNotEmpty) ? "\nTextbook Content Scanned (use this as source, do not copy word for word):\n$_scannedOcrText\n" : "";
       final prompt = "Act as an expert Nigerian secondary school teacher at FSTC Jalingo. Write a LESSON NOTE (not lesson plan) that students will copy into their notebooks.\n"
           "Class: $_selectedClass, Subject: $_selectedSubject, Term: $_selectedTerm, Session: $currentSession, Topic: $topic.\n"
+          "$scannedPart"
           "IMPORTANT: Do NOT use ** or # or markdown symbols. Use plain text only. No asterisks.\n"
           "Use NERDC Nigerian curriculum, simple English that SS students can understand and copy.\n"
           "LENGTH RULE - YOU MUST FOLLOW THIS:\n"
@@ -619,15 +719,7 @@ ASSIGNMENT:
           onChanged: (v) => _safeSetState(() => _noteLength = v!),
         ),
         const SizedBox(height: 12),
-        SizedBox(
-          width: double.infinity,
-          child: ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E), padding: const EdgeInsets.symmetric(vertical: 14)),
-            icon: const Icon(Icons.note_alt, color: Colors.white),
-            label: const Text("Generate Lesson Note", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-            onPressed: _loading ? null : _generateLessonNote,
-          ),
-        ),
+        Row(children: [ Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[800], padding: const EdgeInsets.symmetric(vertical: 12)), icon: const Icon(Icons.camera_alt, color: Colors.white), label: const Text("Scan Textbook", style: TextStyle(color: Colors.white)), onPressed: _loading ? null : _scanTextbookWithOcr)), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E), padding: const EdgeInsets.symmetric(vertical: 12)), icon: const Icon(Icons.note_alt, color: Colors.white), label: const Text("Generate Note", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: _loading ? null : _generateLessonNote)), ]),
         if (_loading) const Padding(padding: EdgeInsets.all(20), child: Center(child: Column(children: [CircularProgressIndicator(), SizedBox(height: 8), Text("Writing lesson note...")]))),
         if (_generatedNote.isNotEmpty && !_loading) ...[
           const SizedBox(height: 16),
