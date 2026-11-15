@@ -73,7 +73,7 @@ String slidesToPrintableText(String title, List<String> slides) {
     buf.writeln(slides[i]);
     buf.writeln("\n[ Page Break - Print Next Slide ]");
   }
-  buf.writeln("\n© FSTC Jalingo - Habibu Armayau Isah");
+  buf.writeln("\n© FSTC Jalingo");
   return buf.toString();
 }
 
@@ -457,7 +457,6 @@ class _AiLessonNoteTabState extends State<AiLessonNoteTab> {
     setState(fn);
   }
 
-  // UPDATED: Detailed now returns a LONG 2-page offline note too
   String _buildOfflineNote(String topic, {bool detailed = false}) {
     if (!detailed) {
       return """FSTC JALINGO - LESSON NOTE
@@ -612,7 +611,6 @@ ASSIGNMENT:
         const SizedBox(height: 12),
         TextField(controller: _topicController, decoration: const InputDecoration(labelText: "Topic", border: OutlineInputBorder(), hintText: "e.g., Photosynthesis, Quadratic Equations, Parts of Speech")),
         const SizedBox(height: 12),
-        // FIXED ONLY: Note Length - short text + isExpanded so no cutting. Values unchanged, logic unchanged.
         DropdownButtonFormField<String>(
           value: _noteLength,
           isExpanded: true,
