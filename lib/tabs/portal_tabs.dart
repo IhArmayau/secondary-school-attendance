@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
@@ -12,7 +13,9 @@ external String get appLogo;
 external List<String> get schoolClasses;
 external List<String> get schoolSubjects;
 external String get currentTerm;
+external set currentTerm(String v);
 external String get currentSession;
+external set currentSession(String v);
 external List<Student> get schoolStudents;
 external List<Teacher> get schoolTeachers;
 
@@ -66,24 +69,92 @@ external Future<void> shareAllIdCardsPdf(String cls);
 external Future<bool> changeAdminPassword(String oldPass, String newPass);
 external Future<void> saveNewAdminToFirebase(String u, String p, String n);
 
+// Helper: safe avatar without blocking existsSync in build()
+Widget studentAvatar(Student s, {double radius = 20}) {
+  // Don't use File.existsSync() in build - it freezes UI.
+  // If photoPath is set, try to show it, fallback to initial on error.
+  if (s.photoPath != null && s.photoPath!.isNotEmpty) {
+    return CircleAvatar(
+      radius: radius,
+      backgroundImage: FileImage(File(s.photoPath!)),
+      onBackgroundImageError: (_, __) {},
+      child: null,
+    );
+  }
+  return CircleAvatar(
+    radius: radius,
+    child: Text(getDisplayInitial(s.name)),
+  );
+}
+
 class LoginScreen extends StatefulWidget { const LoginScreen({super.key}); @override State<LoginScreen> createState()=>_LoginScreenState(); }
 class _LoginScreenState extends State<LoginScreen>{
   final uC=TextEditingController(); final pC=TextEditingController(); bool loading=false; bool _obscurePassword=true; String? err;
-  @override Widget build(BuildContext context){ 
+  @override void dispose(){ uC.dispose(); pC.dispose(); super.dispose(); }
+
+  Future<void> _doLogin() async {
+    final u=uC.text.trim();
+    final p=pC.text.trim();
+    if(u.isEmpty || p.isEmpty){ setState(()=> err="Enter username and password."); return; }
+    setState((){ loading=true; err=null; });
+
+    try {
+      // FIX: Call checkAdminLogin ONCE only, with timeout. Old code called it twice.
+      final isAdmin = await checkAdminLogin(u, p).timeout(const Duration(seconds: 5));
+      if(isAdmin){
+        // PRINCIPAL if username contains PRINCIPAL, else ADMIN
+        if(u.toUpperCase().contains('PRINCIPAL')){
+          isPrincipalLoggedIn = true;
+          isAdminLoggedIn = false;
+        } else {
+          isAdminLoggedIn = true;
+          isPrincipalLoggedIn = false;
+        }
+        currentTeacher = null;
+        if(!mounted) return;
+        setState(()=>loading=false);
+        Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const HomeDashboard()));
+        return;
+      }
+
+      // Try teacher - local list, no network, instant
+      try{
+        final found=schoolTeachers.firstWhere((t)=>t.username==u.toUpperCase() && t.password==p);
+        currentTeacher=found;
+        isAdminLoggedIn=false;
+        isPrincipalLoggedIn=false;
+        if(!mounted) return;
+        setState(()=>loading=false);
+        Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const HomeDashboard()));
+        return;
+      }catch(e){}
+
+      if(!mounted) return;
+      setState((){ loading=false; err="Wrong username or password."; });
+    } on TimeoutException {
+      if(!mounted) return;
+      setState((){ loading=false; err="Network slow. Try offline login again."; });
+    } catch(e){
+      if(!mounted) return;
+      setState((){ loading=false; err="Login failed. Try again."; });
+    }
+  }
+
+  @override Widget build(BuildContext context){
     return Scaffold(
-      backgroundColor: const Color(0xFF0F5B2E), 
+      backgroundColor: const Color(0xFF0F5B2E),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24), 
+          padding: const EdgeInsets.all(24),
           child: Column(
             children:[
               const SizedBox(height:30),
               ClipOval(
                 child: Image.asset(
-                  appLogo, 
-                  width:110, 
-                  height:110, 
-                  fit:BoxFit.cover, 
+                  appLogo,
+                  width:110,
+                  height:110,
+                  fit:BoxFit.cover,
                   errorBuilder:(c,e,s)=>Container(
                     width:110,
                     height:110,
@@ -101,8 +172,8 @@ class _LoginScreenState extends State<LoginScreen>{
               const Text("Attendance • Results • ID Cards • Reports • AI Suite", style:TextStyle(color:Colors.white70,fontSize:12)),
               const SizedBox(height:24),
               Container(
-                padding:const EdgeInsets.all(20), 
-                decoration:BoxDecoration(color:Colors.white, borderRadius:BorderRadius.circular(16)), 
+                padding:const EdgeInsets.all(20),
+                decoration:BoxDecoration(color:Colors.white, borderRadius:BorderRadius.circular(16)),
                 child:Column(
                   children:[
                     const Text("Login", style:TextStyle(fontSize:20,fontWeight:FontWeight.bold)),
@@ -110,11 +181,11 @@ class _LoginScreenState extends State<LoginScreen>{
                     TextField(controller:uC, textCapitalization:TextCapitalization.characters, decoration:InputDecoration(labelText:"Username", prefixIcon:const Icon(Icons.person), border:OutlineInputBorder(borderRadius:BorderRadius.circular(10)))),
                     const SizedBox(height:12),
                     TextField(
-                      controller:pC, 
-                      obscureText:_obscurePassword, 
+                      controller:pC,
+                      obscureText:_obscurePassword,
                       decoration:InputDecoration(
-                        labelText:"Password", 
-                        prefixIcon:const Icon(Icons.lock), 
+                        labelText:"Password",
+                        prefixIcon:const Icon(Icons.lock),
                         suffixIcon:IconButton(
                           icon:Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility, color:Colors.grey),
                           onPressed:()=>setState(()=>_obscurePassword=!_obscurePassword),
@@ -125,49 +196,10 @@ class _LoginScreenState extends State<LoginScreen>{
                     if(err!=null) Padding(padding:const EdgeInsets.only(top:10), child:Text(err!, style:const TextStyle(color:Colors.red,fontWeight:FontWeight.bold))),
                     const SizedBox(height:16),
                     SizedBox(
-                      width:double.infinity, 
+                      width:double.infinity,
                       child:ElevatedButton(
-                        style:ElevatedButton.styleFrom(backgroundColor:const Color(0xFF0F5B2E), padding:const EdgeInsets.symmetric(vertical:14)), 
-                        onPressed:loading?null:() async {
-                          setState(()=>loading=true); 
-                          final u=uC.text.trim(); 
-                          final p=pC.text.trim();
-                          
-                          if(u.contains('PRINCIPAL')) {
-                            if(await checkAdminLogin(u, p)) {
-                              isPrincipalLoggedIn = true;
-                              isAdminLoggedIn = false;
-                              currentTeacher = null;
-                              setState(()=>loading=false);
-                              if(!mounted) return;
-                              Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const HomeDashboard()));
-                              return;
-                            }
-                          }
-
-                          if(await checkAdminLogin(u,p)){ 
-                            isAdminLoggedIn=true; 
-                            isPrincipalLoggedIn=false;
-                            currentTeacher=null; 
-                            setState(()=>loading=false); 
-                            if(!mounted) return; 
-                            Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const HomeDashboard())); 
-                            return; 
-                          }
-                          
-                          try{ 
-                            final found=schoolTeachers.firstWhere((t)=>t.username==u.toUpperCase() && t.password==p); 
-                            currentTeacher=found; 
-                            isAdminLoggedIn=false; 
-                            isPrincipalLoggedIn=false;
-                            setState(()=>loading=false); 
-                            if(!mounted) return; 
-                            Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const HomeDashboard())); 
-                            return; 
-                          }catch(e){}
-                          
-                          setState((){ loading=false; err="Wrong username or password."; });
-                        }, 
+                        style:ElevatedButton.styleFrom(backgroundColor:const Color(0xFF0F5B2E), padding:const EdgeInsets.symmetric(vertical:14)),
+                        onPressed:loading?null:_doLogin,
                         child:loading?const SizedBox(width:20,height:20,child:CircularProgressIndicator(color:Colors.white,strokeWidth:2)):const Text("LOGIN", style:TextStyle(fontSize:16,fontWeight:FontWeight.bold))
                       )
                     ),
@@ -180,7 +212,7 @@ class _LoginScreenState extends State<LoginScreen>{
           ),
         ),
       ),
-    ); 
+    );
   }
 }
 
@@ -195,16 +227,19 @@ class _HomeDashboardState extends State<HomeDashboard>{
             ? [const DashboardHome(), const StudentsScreen(), const AttendanceScreen(), const ResultsScreen(), const IdCardsScreen(), const AiSuiteScreen()]
             : [const DashboardHome(), const StudentsScreen(), const AttendanceScreen(), const ResultsScreen(), const AiSuiteScreen()]);
 
+    // Safety: if _idx out of range after role change, reset to 0
+    if(_idx >= pages.length) _idx = 0;
+
     return Scaffold(
       appBar: AppBar(title: Text("FSTC Jalingo - $roleText"), backgroundColor: const Color(0xFF0F5B2E), actions:[ IconButton(icon:const Icon(Icons.logout), onPressed:(){ isAdminLoggedIn=false; isPrincipalLoggedIn=false; currentTeacher=null; Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const LoginScreen())); }) ]),
       body: pages[_idx],
       bottomNavigationBar: BottomNavigationBar(
-        currentIndex:_idx, 
-        type:BottomNavigationBarType.fixed, 
-        selectedItemColor:const Color(0xFF0F5B2E), 
+        currentIndex:_idx,
+        type:BottomNavigationBarType.fixed,
+        selectedItemColor:const Color(0xFF0F5B2E),
         selectedFontSize: 11,
         unselectedFontSize: 11,
-        onTap:(i)=>setState(()=>_idx=i), 
+        onTap:(i)=>setState(()=>_idx=i),
         items:[
           const BottomNavigationBarItem(icon:Icon(Icons.dashboard), label:"Home"),
           const BottomNavigationBarItem(icon:Icon(Icons.people), label:"Students"),
@@ -224,15 +259,15 @@ class _HomeDashboardState extends State<HomeDashboard>{
 class DashboardHome extends StatefulWidget { const DashboardHome({super.key}); @override State<DashboardHome> createState()=>_DashboardHomeState(); }
 class _DashboardHomeState extends State<DashboardHome>{
   @override Widget build(BuildContext context){
-    final totalStudents = (isAdminLoggedIn || isPrincipalLoggedIn) 
-        ? schoolStudents.length 
+    final totalStudents = (isAdminLoggedIn || isPrincipalLoggedIn)
+        ? schoolStudents.length
         : schoolStudents.where((s) => (currentTeacher?.assignedClasses ?? []).contains(s.studentClass)).length;
     final totalTeachers = schoolTeachers.length;
     final todayPresent = schoolStudents.where((s){ final k="${todayKey()}_${s.studentClass}"; return (attendanceMap[k]??[]).contains(s.admissionNo); }).length;
-    
+
     String rawName = (isAdminLoggedIn || isPrincipalLoggedIn) ? (currentAdminName ?? (isPrincipalLoggedIn ? 'Principal' : 'Admin')) : (currentTeacher?.name ?? 'Teacher');
-    String formattedWelcomeName = (isAdminLoggedIn || isPrincipalLoggedIn) 
-        ? rawName 
+    String formattedWelcomeName = (isAdminLoggedIn || isPrincipalLoggedIn)
+        ? rawName
         : (rawName.startsWith('Mr.') || rawName.startsWith('Mrs.') || rawName.startsWith('Miss') ? rawName : 'Mr. $rawName');
 
     return ListView(padding:const EdgeInsets.all(16), children:[
@@ -240,21 +275,21 @@ class _DashboardHomeState extends State<DashboardHome>{
         Text("Welcome, $formattedWelcomeName", style:const TextStyle(color:Colors.white,fontSize:20,fontWeight:FontWeight.bold)),
         Text(isAdminLoggedIn ? "Admin Dashboard" : (isPrincipalLoggedIn ? "Principal Dashboard" : "Teacher Dashboard"), style:const TextStyle(color:Colors.white70)),
         const SizedBox(height:10),
-        Row(children:[ 
-          Expanded(child:_statBox("$totalStudents", (isAdminLoggedIn || isPrincipalLoggedIn) ? "Students" : "My Students")), 
+        Row(children:[
+          Expanded(child:_statBox("$totalStudents", (isAdminLoggedIn || isPrincipalLoggedIn) ? "Students" : "My Students")),
           if(isAdminLoggedIn || isPrincipalLoggedIn) ...[
-            const SizedBox(width:8), 
-            Expanded(child:_statBox("$totalTeachers","Teachers")), 
+            const SizedBox(width:8),
+            Expanded(child:_statBox("$totalTeachers","Teachers")),
           ],
-          const SizedBox(width:8), 
-          Expanded(child:_statBox("$todayPresent", (isAdminLoggedIn || isPrincipalLoggedIn) ? "Present Today" : "Present Today (My Class)")), 
+          const SizedBox(width:8),
+          Expanded(child:_statBox("$todayPresent", (isAdminLoggedIn || isPrincipalLoggedIn) ? "Present Today" : "Present Today (My Class)")),
         ]),
       ])),
       const SizedBox(height:16),
-      Row(children:[ 
-        Expanded(child:ListTile(tileColor:Colors.white, shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)), leading:const Icon(Icons.calendar_today,color:Color(0xFF0F5B2E)), title:Text(currentTerm, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text(currentSession))), 
-        const SizedBox(width:8), 
-        Expanded(child:ListTile(tileColor:Colors.white, shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)), leading:const Icon(Icons.class_,color:Colors.blue), title:Text((isAdminLoggedIn || isPrincipalLoggedIn) ? "All Classes" : (currentTeacher?.assignedClasses.join(", ") ?? ""), style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text((isAdminLoggedIn || isPrincipalLoggedIn) ? "${schoolClasses.length} Classes" : "${(currentTeacher?.assignedSubjects ?? []).length} Subjects Assigned"))) 
+      Row(children:[
+        Expanded(child:ListTile(tileColor:Colors.white, shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)), leading:const Icon(Icons.calendar_today,color:Color(0xFF0F5B2E)), title:Text(currentTerm, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text(currentSession))),
+        const SizedBox(width:8),
+        Expanded(child:ListTile(tileColor:Colors.white, shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)), leading:const Icon(Icons.class_,color:Colors.blue), title:Text((isAdminLoggedIn || isPrincipalLoggedIn) ? "All Classes" : (currentTeacher?.assignedClasses.join(", ") ?? ""), style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text((isAdminLoggedIn || isPrincipalLoggedIn) ? "${schoolClasses.length} Classes" : "${(currentTeacher?.assignedSubjects ?? []).length} Subjects Assigned")))
       ]),
       const SizedBox(height:16),
       const Text("Quick Actions", style:TextStyle(fontSize:16,fontWeight:FontWeight.bold)),
@@ -272,11 +307,11 @@ class _DashboardHomeState extends State<DashboardHome>{
       const Text("Recent Students", style:TextStyle(fontSize:16,fontWeight:FontWeight.bold)),
       const SizedBox(height:8),
       for(var s in schoolStudents.take(5)) ListTile(
-        tileColor:Colors.white, 
-        shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10)), 
-        leading:CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name)) : null), 
-        title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), 
-        subtitle:Text("${s.admissionNo} • ${s.studentClass}"), 
+        tileColor:Colors.white,
+        shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10)),
+        leading: studentAvatar(s),
+        title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)),
+        subtitle:Text("${s.admissionNo} • ${s.studentClass}"),
         trailing:Text(resultScores.containsKey(s.admissionNo) ? "${totalForStudent(s.admissionNo)} pts" : "No result yet")
       ),
     ]);
@@ -299,7 +334,7 @@ class _StudentsScreenState extends State<StudentsScreen>{
             Padding(padding:const EdgeInsets.all(12), child:TextField(onChanged:(v)=>setState(()=>search=v), decoration:InputDecoration(hintText:"Search name / admission no...", prefixIcon:const Icon(Icons.search), border:OutlineInputBorder(borderRadius:BorderRadius.circular(10))))),
             SingleChildScrollView(scrollDirection:Axis.horizontal, padding:const EdgeInsets.symmetric(horizontal:12), child:Row(children:[ ChoiceChip(label:const Text("All"), selected:filterClass=='All', onSelected:(_)=>setState(()=>filterClass='All')), for(var c in classes) Padding(padding:const EdgeInsets.only(left:6), child:ChoiceChip(label:Text(c), selected:filterClass==c, onSelected:(_)=>setState(()=>filterClass=c))) ])),
             Expanded(child:ListView.builder(itemCount:list.length, itemBuilder:(ctx,i){ final s=list[i]; return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:4), child:ListTile(
-              leading: CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name)) : null),
+              leading: studentAvatar(s),
               title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)),
               subtitle:Text("${s.admissionNo} • ${s.studentClass} • ${s.gender}\nParent: ${s.parentPhone.isEmpty?'No phone':s.parentPhone}"),
               isThreeLine:true,
@@ -309,12 +344,12 @@ class _StudentsScreenState extends State<StudentsScreen>{
                 if(v=='id'){ await printOneIdCard(s); }
                 if(v=='whatsapp'){ await openWhatsAppForStudent(s, context); }
                 if(v=='edit' && isAdminLoggedIn){ _editStudent(s); }
-                if(v=='delete' && isAdminLoggedIn){ 
-                  setState(()=>schoolStudents.remove(s)); 
+                if(v=='delete' && isAdminLoggedIn){
+                  setState(()=>schoolStudents.remove(s));
                   try {
-                    await FirebaseFirestore.instance.collection('school_students').doc(s.admissionNo.replaceAll('/', '_')).delete();
+                    await FirebaseFirestore.instance.collection('school_students').doc(s.admissionNo.replaceAll('/', '_')).delete().timeout(const Duration(seconds: 3));
                   } catch (e) {}
-                  await saveSchoolDataOffline(); 
+                  await saveSchoolDataOffline();
                 }
               }, itemBuilder:(_)=>[
                 if (isAdminLoggedIn) ...[
@@ -335,7 +370,7 @@ class _StudentsScreenState extends State<StudentsScreen>{
               ]),
             )); })),
           ],
-        ), 
+        ),
         floatingActionButton: isAdminLoggedIn ? FloatingActionButton.extended(backgroundColor: const Color(0xFF0F5B2E), onPressed:_addStudent, icon:const Icon(Icons.add, color: Colors.white), label:const Text("Add Student", style: TextStyle(color: Colors.white))) : null
       ),
     );
@@ -383,7 +418,7 @@ class _StudentsScreenState extends State<StudentsScreen>{
             final image = await picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
             if(image != null) { setDialogState(()=> pickedPhoto = image.path); }
           },
-          child: CircleAvatar(radius: 30, backgroundImage: pickedPhoto != null && File(pickedPhoto!).existsSync() ? FileImage(File(pickedPhoto!)) : null, child: pickedPhoto == null ? const Icon(Icons.camera_alt) : null),
+          child: CircleAvatar(radius: 30, backgroundImage: pickedPhoto != null ? FileImage(File(pickedPhoto!)) : null, child: pickedPhoto == null ? const Icon(Icons.camera_alt) : null),
         ),
         TextField(controller:nameC, decoration:const InputDecoration(labelText:"Full Name")),
         TextField(controller:phoneC, keyboardType:TextInputType.phone, decoration:const InputDecoration(labelText:"Parent Phone")),
@@ -400,7 +435,7 @@ class _StudentsScreenState extends State<StudentsScreen>{
 
 class AttendanceScreen extends StatefulWidget { const AttendanceScreen({super.key}); @override State<AttendanceScreen> createState()=>_AttendanceScreenState(); }
 class _AttendanceScreenState extends State<AttendanceScreen>{
-  String selectedClass=''; String dateKey=''; bool showScanner=false;
+  String selectedClass=''; String dateKey=''; bool showScanner=false; bool _isScanning=false;
   @override void initState(){ super.initState(); dateKey=todayKey(); final classes=allowedClassesForCurrentUser(); if(classes.isNotEmpty) selectedClass=classes.first; }
   @override Widget build(BuildContext context){
     final classes=allowedClassesForCurrentUser();
@@ -412,7 +447,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>{
         backgroundColor: Colors.white,
         body: Column(
           children:[
-            Padding(padding:const EdgeInsets.all(12), child:Row(children:[ Expanded(child:DropdownButtonFormField<String>(value:selectedClass, items:classes.map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>setState(()=>selectedClass=v!))), const SizedBox(width:8), Expanded(child:ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon:const Icon(Icons.qr_code_scanner, color: Colors.white), label:const Text("SCAN ID", style: TextStyle(color: Colors.white)), onPressed:()=>setState(()=>showScanner=true))) ])),
+            Padding(padding:const EdgeInsets.all(12), child:Row(children:[ Expanded(child:DropdownButtonFormField<String>(value: classes.contains(selectedClass) ? selectedClass : (classes.isNotEmpty ? classes.first : null), items:classes.map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>setState(()=>selectedClass=v!))), const SizedBox(width:8), Expanded(child:ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon:const Icon(Icons.qr_code_scanner, color: Colors.white), label:const Text("SCAN ID", style: TextStyle(color: Colors.white)), onPressed:()=>setState(()=>showScanner=true))) ])),
             Padding(padding:const EdgeInsets.symmetric(horizontal:12), child:Row(children:[
               InkWell(
                 onTap: () async {
@@ -467,7 +502,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>{
                                 var list = attendanceMap[key];
                                 if (list == null) {
                                   attendanceMap[key] = [s.admissionNo];
-                                } else {
+                                } else if(!list.contains(s.admissionNo)){
                                   list.add(s.admissionNo);
                                 }
                               } else {
@@ -479,7 +514,7 @@ class _AttendanceScreenState extends State<AttendanceScreen>{
                               pendingSyncAttendance.add({'date': dateKey, 'class': selectedClass, 'adm': s.admissionNo, 'status': 'Present'});
                             }
                             await saveAttendanceOffline();
-                            try { await syncAttendanceToFirebase(); } catch(e){}
+                            try { await syncAttendanceToFirebase().timeout(const Duration(seconds: 3)); } catch(e){}
                           },
                         ),
                       ],
@@ -488,27 +523,58 @@ class _AttendanceScreenState extends State<AttendanceScreen>{
                 );
               },
             )),
-            Padding(padding:const EdgeInsets.all(12), child:SizedBox(width:double.infinity, child:ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), onPressed:() async { final n=await syncAttendanceToFirebase(); if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(n==0?"Saved & Synced":"Synced $n"))); }, child:const Text("SAVE & SYNC", style: TextStyle(color: Colors.white))))),
+            Padding(padding:const EdgeInsets.all(12), child:SizedBox(width:double.infinity, child:ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), onPressed:() async { final n=await syncAttendanceToFirebase().timeout(const Duration(seconds: 4), onTimeout: ()=>0); if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(n==0?"Saved & Synced":"Synced $n"))); }, child:const Text("SAVE & SYNC", style: TextStyle(color: Colors.white))))),
           ],
         ),
       ),
     );
   }
-  Widget _buildScanner(){ return Scaffold(appBar:AppBar(title:const Text("Scan Student ID"), leading:IconButton(icon:const Icon(Icons.close), onPressed:()=>setState(()=>showScanner=false))), body:MobileScanner(onDetect:(cap){ final code=cap.barcodes.firstOrNull?.rawValue; if(code==null) return; final key="${dateKey}_$selectedClass"; final student=schoolStudents.firstWhere((s)=>s.admissionNo==code, orElse:()=>Student(name:'', admissionNo:'', studentClass:'')); if(student.admissionNo.isEmpty){ ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("Not found: $code"))); return; } if(student.studentClass!=selectedClass){ ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("${student.name} is in ${student.studentClass}, not $selectedClass"))); return; } setState((){ showScanner=false; (attendanceMap.putIfAbsent(key, () => []) as List).add(student.admissionNo); }); saveAttendanceOffline(); try { syncAttendanceToFirebase(); } catch(e){} ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("${student.name} marked Present"))); })); }
+  Widget _buildScanner(){
+    return Scaffold(
+      appBar:AppBar(title:const Text("Scan Student ID"), leading:IconButton(icon:const Icon(Icons.close), onPressed:()=>setState(()=>showScanner=false))),
+      body:MobileScanner(onDetect:(cap){
+        if(_isScanning) return;
+        final code=cap.barcodes.firstOrNull?.rawValue;
+        if(code==null) return;
+        _isScanning = true;
+        final key="${dateKey}_$selectedClass";
+        final student=schoolStudents.firstWhere((s)=>s.admissionNo==code, orElse:()=>Student(name:'', admissionNo:'', studentClass:''));
+        if(student.admissionNo.isEmpty){
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("Not found: $code")));
+          Future.delayed(const Duration(seconds: 1), ()=> _isScanning = false);
+          return;
+        }
+        if(student.studentClass!=selectedClass){
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("${student.name} is in ${student.studentClass}, not $selectedClass")));
+          Future.delayed(const Duration(seconds: 1), ()=> _isScanning = false);
+          return;
+        }
+        setState((){
+          showScanner=false;
+          _isScanning = false;
+          final list = attendanceMap.putIfAbsent(key, () => []) as List;
+          if(!list.contains(student.admissionNo)) list.add(student.admissionNo);
+        });
+        saveAttendanceOffline();
+        try { syncAttendanceToFirebase(); } catch(e){}
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text("${student.name} marked Present")));
+      })
+    );
+  }
 }
 
 class ResultsScreen extends StatefulWidget { const ResultsScreen({super.key}); @override State<ResultsScreen> createState()=>_ResultsScreenState(); }
 class _ResultsScreenState extends State<ResultsScreen>{
   String selectedClass=''; String selectedSubject=''; String search='';
-  @override void initState(){ 
-    super.initState(); 
-    final c=allowedClassesForCurrentUser(); 
-    if(c.isNotEmpty) selectedClass=c.first; 
-    final s=allowedSubjectsForCurrentUser(); 
-    if(s.isNotEmpty) selectedSubject=s.first; 
+  @override void initState(){
+    super.initState();
+    final c=allowedClassesForCurrentUser();
+    if(c.isNotEmpty) selectedClass=c.first;
+    final s=allowedSubjectsForCurrentUser();
+    if(s.isNotEmpty) selectedSubject=s.first;
   }
   @override Widget build(BuildContext context){
-    final classes=allowedClassesForCurrentUser(); 
+    final classes=allowedClassesForCurrentUser();
     final subjects=allowedSubjectsForCurrentUser();
     if(selectedSubject.isEmpty && subjects.isNotEmpty) {
       selectedSubject = subjects.first;
@@ -546,25 +612,21 @@ class _ResultsScreenState extends State<ResultsScreen>{
                 ],
               ),
             ),
-            Padding(padding:const EdgeInsets.symmetric(horizontal:12), child:Row(children:[ 
-              Expanded(child:TextField(onChanged:(v)=>setState(()=>search=v), decoration:InputDecoration(hintText:"Search student...", prefixIcon:const Icon(Icons.search), border:OutlineInputBorder(borderRadius:BorderRadius.circular(10))))), 
+            Padding(padding:const EdgeInsets.symmetric(horizontal:12), child:Row(children:[
+              Expanded(child:TextField(onChanged:(v)=>setState(()=>search=v), decoration:InputDecoration(hintText:"Search student...", prefixIcon:const Icon(Icons.search), border:OutlineInputBorder(borderRadius:BorderRadius.circular(10))))),
               if (isAdminLoggedIn || isPrincipalLoggedIn) ...[
-                const SizedBox(width:8), 
-                ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), onPressed:() async { await printAllStudentsInClass(selectedClass); }, child:const Text("Print All", style: TextStyle(color: Colors.white))), 
-                const SizedBox(width:6), 
+                const SizedBox(width:8),
+                ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), onPressed:() async { await printAllStudentsInClass(selectedClass); }, child:const Text("Print All", style: TextStyle(color: Colors.white))),
+                const SizedBox(width:6),
                 ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[800]), onPressed:() async { final f=await exportResultsToExcel(selectedClass); await Share.shareXFiles([XFile(f.path)]); }, child:const Text("Excel", style: TextStyle(color: Colors.white)))
               ]
             ])),
-            Expanded(child:ListView.builder(itemCount:students.length, itemBuilder:(ctx,i){ 
-              final s=students[i]; 
-              final existing=(resultScores[s.admissionNo]??{})[selectedSubject]; 
+            Expanded(child:ListView.builder(itemCount:students.length, itemBuilder:(ctx,i){
+              final s=students[i];
+              final existing=(resultScores[s.admissionNo]??{})[selectedSubject];
               final hasScores = (resultScores[s.admissionNo] ?? {}).isNotEmpty;
               return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:4), child:ExpansionTile(
-                leading:CircleAvatar(
-                  backgroundColor: const Color(0xFF0F5B2E),
-                  backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null,
-                  child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)) : null,
-                ),
+                leading: studentAvatar(s),
                 title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start, children:[ Text(s.admissionNo), scoreText(existing), Text("Total: ${hasScores ? totalForStudent(s.admissionNo) : '-'} • Avg: ${hasScores ? avgForStudent(s.admissionNo).toStringAsFixed(1) : '-'} • Pos: ${hasScores ? positionSuffix(positionForStudent(s)) : '-'}", style:const TextStyle(fontSize:11)) ]), children:[
               Padding(padding:const EdgeInsets.all(12), child:Column(children:[
                 if(isAdminLoggedIn)
@@ -625,11 +687,6 @@ class _ResultsScreenState extends State<ResultsScreen>{
 class IdCardsScreen extends StatefulWidget { const IdCardsScreen({super.key}); @override State<IdCardsScreen> createState()=>_IdCardsScreenState(); }
 class _IdCardsScreenState extends State<IdCardsScreen>{
   String filterClass='All';
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    setState(() {});
-  }
   @override Widget build(BuildContext context){
     final classes=allowedClassesForCurrentUser();
     final list=schoolStudents.where((s)=> filterClass=='All' || s.studentClass==filterClass).toList();
@@ -662,7 +719,7 @@ class _IdCardsScreenState extends State<IdCardsScreen>{
                 ),
               ),
             ),
-            Expanded(child:ListView.builder(itemCount:list.length, itemBuilder:(ctx,i){ final s=list[i]; return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:4), child:ListTile(leading:CircleAvatar(backgroundImage: s.photoPath != null && File(s.photoPath!).existsSync() ? FileImage(File(s.photoPath!)) : null, child: s.photoPath == null || !File(s.photoPath!).existsSync() ? Text(getDisplayInitial(s.name)) : null), title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("${s.admissionNo} • ${s.studentClass} • Valid Till $idCardValidTill"), trailing:Row(mainAxisSize:MainAxisSize.min, children:[ IconButton(icon:const Icon(Icons.print, color:Color(0xFF0F5B2E)), onPressed:()=>printOneIdCard(s)), IconButton(icon:const Icon(Icons.share, color:Colors.blue), onPressed:()=>shareOneIdCardPdf(s)) ]))); })),
+            Expanded(child:ListView.builder(itemCount:list.length, itemBuilder:(ctx,i){ final s=list[i]; return Card(margin:const EdgeInsets.symmetric(horizontal:12,vertical:4), child:ListTile(leading: studentAvatar(s), title:Text(s.name, style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("${s.admissionNo} • ${s.studentClass} • Valid Till $idCardValidTill"), trailing:Row(mainAxisSize:MainAxisSize.min, children:[ IconButton(icon:const Icon(Icons.print, color:Color(0xFF0F5B2E)), onPressed:()=>printOneIdCard(s)), IconButton(icon:const Icon(Icons.share, color:Colors.blue), onPressed:()=>shareOneIdCardPdf(s)) ]))); })),
           ],
         ),
       ),
@@ -672,16 +729,22 @@ class _IdCardsScreenState extends State<IdCardsScreen>{
 
 class AdminScreen extends StatefulWidget { const AdminScreen({super.key}); @override State<AdminScreen> createState()=>_AdminScreenState(); }
 class _AdminScreenState extends State<AdminScreen>{
-  @override Widget build(BuildContext context){ 
+  @override Widget build(BuildContext context){
     return SafeArea(
       child: Scaffold(
-        appBar:AppBar(title:const Text("Admin Settings"), backgroundColor: const Color(0xFF0F5B2E)), 
+        appBar:AppBar(title:const Text("Admin Settings"), backgroundColor: const Color(0xFF0F5B2E)),
         body:ListView(children:[
           const Padding(padding:EdgeInsets.all(16), child:Text("Term & Session", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
           ListTile(leading:const Icon(Icons.calendar_today, color:Color(0xFF0F5B2E)), title:Text("Term: $currentTerm", style:const TextStyle(fontWeight:FontWeight.bold)), subtitle:Text("Session: $currentSession"), trailing:const Icon(Icons.edit, color:Colors.blue), onTap:() async {
             String term = currentTerm; final sessC = TextEditingController(text: currentSession);
             final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Change Term & Session"), content:Column(mainAxisSize:MainAxisSize.min, children:[DropdownButtonFormField<String>(value:term, items:['1st Term','2nd Term','3rd Term'].map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>term=v!), const SizedBox(height:12), TextField(controller:sessC, decoration:const InputDecoration(labelText:"Session e.g 2025/2026"))]), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
-            if(ok==true){ setState((){ /* updated globally */ }); await saveSchoolDataOffline(); }
+            if(ok==true){
+              // FIX: Actually update global vars - old code did nothing here
+              currentTerm = term;
+              currentSession = sessC.text.trim();
+              setState((){});
+              await saveSchoolDataOffline();
+            }
           }),
           const Divider(),
           const Padding(padding:EdgeInsets.all(16), child:Text("Classes", style:TextStyle(fontSize:18, fontWeight:FontWeight.bold))),
@@ -758,13 +821,13 @@ class _AdminScreenState extends State<AdminScreen>{
               children: [
                 IconButton(icon: const Icon(Icons.edit, color: Colors.blue), onPressed: () => _editTeacher(t)),
                 IconButton(
-                  icon: const Icon(Icons.delete, color: Colors.red), 
+                  icon: const Icon(Icons.delete, color: Colors.red),
                   onPressed: () async {
                     final username = t.username;
                     setState(() => schoolTeachers.remove(t));
                     await saveTeachersOffline();
                     try {
-                      await FirebaseFirestore.instance.collection('school_teachers').doc(username).delete();
+                      await FirebaseFirestore.instance.collection('school_teachers').doc(username).delete().timeout(const Duration(seconds: 3));
                     } catch (e) {}
                   },
                 ),
@@ -806,7 +869,7 @@ class _AdminScreenState extends State<AdminScreen>{
           ])),
         ]),
       ),
-    ); 
+    );
   }
   void _addTeacher() async {
     final nameC = TextEditingController();
@@ -833,61 +896,61 @@ class _AdminScreenState extends State<AdminScreen>{
       }
     });
   }
-  void _editTeacher(Teacher t) async { 
-    final nameC=TextEditingController(text:t.name); 
-    final passC=TextEditingController(text:t.password); 
+  void _editTeacher(Teacher t) async {
+    final nameC=TextEditingController(text:t.name);
+    final passC=TextEditingController(text:t.password);
     List<String> classes = List.from(t.assignedClasses);
     List<String> subjects = List.from(t.assignedSubjects);
     bool isCT = t.isClassTeacher;
 
     final ok=await showDialog<bool>(context:context, builder:(ctx)=>StatefulBuilder(builder: (context, setDialogState) {
       return AlertDialog(
-        title:Text("Edit - ${t.name}"), 
+        title:Text("Edit - ${t.name}"),
         content:SingleChildScrollView(
           child: Column(
-            mainAxisSize:MainAxisSize.min, 
+            mainAxisSize:MainAxisSize.min,
             children:[
-              TextField(controller:nameC, decoration:const InputDecoration(labelText:"Full Name")), 
+              TextField(controller:nameC, decoration:const InputDecoration(labelText:"Full Name")),
               TextField(controller:passC, decoration:const InputDecoration(labelText:"Password")),
               CheckboxListTile(title:const Text("Is Class Teacher?"), value:isCT, onChanged:(v)=>setDialogState(()=>isCT=v!)),
               const SizedBox(height: 8),
               const Text("Assigned Classes:", style:TextStyle(fontWeight:FontWeight.bold)),
-              for(var cl in schoolClasses) 
+              for(var cl in schoolClasses)
                 CheckboxListTile(
-                  title:Text(cl), 
-                  value:classes.contains(cl), 
+                  title:Text(cl),
+                  value:classes.contains(cl),
                   onChanged:(v){ setDialogState(()=> v==true ? classes.add(cl) : classes.remove(cl)); }
                 ),
               const SizedBox(height: 8),
               const Text("Assigned Subjects:", style:TextStyle(fontWeight:FontWeight.bold)),
-              for(var sb in schoolSubjects) 
+              for(var sb in schoolSubjects)
                 CheckboxListTile(
-                  title:Text(sb), 
-                  value:subjects.contains(sb), 
+                  title:Text(sb),
+                  value:subjects.contains(sb),
                   onChanged:(v){ setDialogState(()=> v==true ? subjects.add(sb) : subjects.remove(sb)); }
                 ),
             ],
           ),
-        ), 
+        ),
         actions:[
-          TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), 
+          TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")),
           ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))
         ]
       );
-    })); 
+    }));
 
-    if(ok==true){ 
-      setState((){ 
-        t.name=nameC.text; 
-        t.password=passC.text; 
+    if(ok==true){
+      setState((){
+        t.name=nameC.text;
+        t.password=passC.text;
         t.assignedClasses=classes;
         t.assignedSubjects=subjects;
         t.isClassTeacher=isCT;
-      }); 
-      await saveTeachersOffline(); 
+      });
+      await saveTeachersOffline();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text("Teacher updated successfully")));
-    } 
+    }
   }
   void _changePass() async { final oldC=TextEditingController(); final newC=TextEditingController(); final ok=await showDialog<bool>(context:context, builder:(c)=>AlertDialog(title:const Text("Change My Password"), content:Column(mainAxisSize:MainAxisSize.min, children:[TextField(controller:oldC, decoration:const InputDecoration(labelText:"Old Password")), TextField(controller:newC, decoration:const InputDecoration(labelText:"New Password"))]), actions:[TextButton(onPressed:()=>Navigator.pop(c,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(c,true), child:const Text("Save"))])); if(ok==true){ final done=await changeAdminPassword(oldC.text, newC.text); if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(done?"Password changed":"Failed"))); } }
   void _addAdmin() async { final nameC=TextEditingController(); final userC=TextEditingController(); final passC=TextEditingController(); final ok=await showDialog<bool>(context:context, builder:(c)=>AlertDialog(title:const Text("Add New Admin / Principal"), content:Column(mainAxisSize:MainAxisSize.min, children:[TextField(controller:nameC, decoration:const InputDecoration(labelText:"Full Name - For Principal use: Principal - Name")), TextField(controller:userC, decoration:const InputDecoration(labelText:"Username - For Principal use: PRINCIPAL")), TextField(controller:passC, decoration:const InputDecoration(labelText:"Password"))]), actions:[TextButton(onPressed:()=>Navigator.pop(c,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(c,true), child:const Text("Save"))])); if(ok==true){ await saveNewAdminToFirebase(userC.text, passC.text, nameC.text); if (!mounted) return; ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text("Admin / Principal added - Saves immediately"))); } }
