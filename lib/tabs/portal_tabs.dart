@@ -7,67 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/student.dart';
 import 'ai_suite_tab.dart';
-
-// External references and helper functions from main.dart
-external String get appLogo;
-external List<String> get schoolClasses;
-external List<String> get schoolSubjects;
-external String get currentTerm;
-external set currentTerm(String v);
-external String get currentSession;
-external set currentSession(String v);
-external List<Student> get schoolStudents;
-external List<Teacher> get schoolTeachers;
-
-external Teacher? get currentTeacher;
-external set currentTeacher(Teacher? t);
-
-external Map get resultScores;
-external Map get attendanceMap;
-external List get pendingSyncAttendance;
-
-external bool get isAdminLoggedIn;
-external set isAdminLoggedIn(bool v);
-
-external bool get isPrincipalLoggedIn;
-external set isPrincipalLoggedIn(bool v);
-
-external String? get currentAdminName;
-external IdCardStyle get schoolIdCardStyle;
-external set schoolIdCardStyle(IdCardStyle s);
-external String get idCardValidTill;
-external set idCardValidTill(String v);
-external String get schoolEmergencyNumber;
-external set schoolEmergencyNumber(String n);
-
-external String todayKey();
-external String getDisplayInitial(String fullName);
-external List<String> allowedClassesForCurrentUser();
-external List<String> allowedSubjectsForCurrentUser();
-external Future<bool> checkAdminLogin(String u, String p);
-external Future<void> saveSchoolDataOffline();
-external Future<void> saveTeachersOffline();
-external Future<int> syncAttendanceToFirebase();
-external Future<void> saveAttendanceOffline();
-external int totalForStudent(String adm);
-external double avgForStudent(String adm);
-external int positionForStudent(Student s);
-external String positionSuffix(int pos);
-external int totalInClass(String cls);
-external String gradeFor(int t);
-external Widget scoreText(List? existing);
-external Future<void> printOneStudentReport(Student s);
-external Future<void> shareOneStudentPdf(Student s);
-external Future<void> openWhatsAppForStudent(Student s, BuildContext context);
-external Future<void> printOneIdCard(Student s);
-external Future<void> shareOneIdCardPdf(Student s);
-external Future<void> printAllStudentsInClass(String cls);
-external Future<File> exportResultsToExcel(String cls);
-external Future<File> exportAttendanceToExcel(String dateKey, String cls);
-external Future<void> printAllIdCardsInClass(String cls);
-external Future<void> shareAllIdCardsPdf(String cls);
-external Future<bool> changeAdminPassword(String oldPass, String newPass);
-external Future<void> saveNewAdminToFirebase(String u, String p, String n);
+import '../main.dart';
 
 // Helper: safe avatar without blocking existsSync in build()
 Widget studentAvatar(Student s, {double radius = 20}) {
@@ -739,7 +679,6 @@ class _AdminScreenState extends State<AdminScreen>{
             String term = currentTerm; final sessC = TextEditingController(text: currentSession);
             final ok = await showDialog<bool>(context:context, builder:(ctx)=>AlertDialog(title:const Text("Change Term & Session"), content:Column(mainAxisSize:MainAxisSize.min, children:[DropdownButtonFormField<String>(value:term, items:['1st Term','2nd Term','3rd Term'].map((e)=>DropdownMenuItem(value:e, child:Text(e))).toList(), onChanged:(v)=>term=v!), const SizedBox(height:12), TextField(controller:sessC, decoration:const InputDecoration(labelText:"Session e.g 2025/2026"))]), actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false), child:const Text("Cancel")), ElevatedButton(onPressed:()=>Navigator.pop(ctx,true), child:const Text("Save"))]));
             if(ok==true){
-              // FIX: Actually update global vars - old code did nothing here
               currentTerm = term;
               currentSession = sessC.text.trim();
               setState((){});
