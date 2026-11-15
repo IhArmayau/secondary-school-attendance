@@ -457,8 +457,10 @@ class _AiLessonNoteTabState extends State<AiLessonNoteTab> {
     setState(fn);
   }
 
-  String _buildOfflineNote(String topic) {
-    return """FSTC JALINGO - LESSON NOTE
+  // UPDATED: Detailed now returns a LONG 2-page offline note too
+  String _buildOfflineNote(String topic, {bool detailed = false}) {
+    if (!detailed) {
+      return """FSTC JALINGO - LESSON NOTE
 School: Federal Science & Technical College, Jalingo
 Class: $_selectedClass | Subject: $_selectedSubject
 Term: $_selectedTerm | Session: $currentSession
@@ -489,6 +491,62 @@ CLASSWORK:
 1. What is $topic?
 2. Mention 2 examples of $topic.
 3. Explain one importance of $topic.""";
+    }
+    return """FSTC JALINGO - LESSON NOTE (DETAILED - 2 PAGES)
+School: Federal Science & Technical College, Jalingo
+Class: $_selectedClass | Subject: $_selectedSubject
+Term: $_selectedTerm | Session: $currentSession
+Topic: $topic
+
+NOTE TO COPY - DETAILED VERSION:
+
+INTRODUCTION:
+$topic is a very important topic in $_selectedSubject. Every student in $_selectedClass must understand it well because it appears in tests, examinations and in our daily life. In this note, we are going to explain $topic step by step, with clear definition, types, examples and importance, so that you can copy and understand it easily.
+
+DEFINITION:
+$topic can be defined as the main idea or concept that we are studying in this lesson. A good definition helps us to know exactly what $topic means, how it works, and why it is important. When you are asked in an exam, "What is $topic?", you should be able to give a clear and simple definition in your own words. Do not cram without understanding. Read the definition, understand it, then write it in your own words.
+
+DETAILED EXPLANATION - PART 1:
+The first thing to understand about $topic is its meaning and background. In $_selectedSubject, $topic is used to explain how things work, why things happen, and how we can solve problems. Teachers teach $topic because it helps students to think, to reason, and to apply what they learn in real life. For example, when you go home, you will see examples of $topic in your house, in the market, on the farm, and in school. That is why you must pay attention in class and copy this note correctly.
+
+DETAILED EXPLANATION - PART 2:
+The second part of $topic is about its types or forms. There are different types of $topic, and each type has its own example. Type 1 is the common type we see every day. Type 2 is the type that needs careful study. Type 3 is the type that appears in examinations. You must know all the types, and you must be able to give one example for each type. When you study, draw a small table in your notebook: Type | Example | Importance. This will help you to remember.
+
+TYPES / FORMS / EXAMPLES:
+1. First Type of $topic: This is the simplest type. Example: A common example we see in Jalingo.
+2. Second Type of $topic: This type is a little different. Example: An example from daily life in Nigeria.
+3. Third Type of $topic: This type is used in examinations. Example: An example your teacher will explain in class.
+4. Fourth Type of $topic: This type shows the importance of $topic in science and technology.
+
+DIAGRAM DESCRIPTION:
+Draw a clear diagram to show $topic. Label all the parts. Use a ruler for straight lines. Write the title of the diagram at the top: "Diagram of $topic". Your diagram should be neat and large enough for your teacher to see. After drawing, write 3 sentences under the diagram to explain what the diagram shows.
+
+IMPORTANCE / USES OF $topic:
+1. $topic helps us to understand $_selectedSubject better.
+2. $topic helps us to pass our examinations.
+3. $topic helps us in our daily life - at home, in school, and in the community.
+4. $topic helps us to become good scientists, engineers, doctors, teachers and leaders in Nigeria.
+5. $topic helps us to solve real problems in our environment.
+
+COMMON MISTAKES STUDENTS MAKE:
+1. Students confuse $topic with another topic. Read carefully.
+2. Students do not copy the definition correctly. Always copy the definition word for word first, then explain in your own words.
+3. Students do not give examples. Always give at least 3 examples in your answer.
+
+SUMMARY:
+In summary, $topic is very important in $_selectedSubject. We have learnt the definition of $topic, its types, its examples, its diagram, and its importance. You should read this note again at home, copy it neatly into your notebook, and try to answer the classwork below without looking at the note. If you can answer all the questions, it means you have understood $topic.
+
+CLASSWORK:
+1. What is $topic? Give a clear definition.
+2. Mention 3 types of $topic.
+3. Mention 2 examples of $topic.
+4. Draw and label a diagram of $topic.
+5. Explain 3 importance of $topic.
+
+ASSIGNMENT:
+1. Write 5 sentences on $topic in your own words.
+2. Give 3 examples of $topic in your daily life in Jalingo.
+3. Explain why $topic is important to a student of $_selectedSubject.""";
   }
 
   Future<void> _generateLessonNote() async {
@@ -498,28 +556,30 @@ CLASSWORK:
     }
     _safeSetState(() { _loading = true; _generatedNote = ""; });
     final topic = _topicController.text.trim();
+    final isShort = _noteLength == 'Short Note';
     if (openRouterApiKey.isEmpty || openRouterApiKey.contains("YOUR_REAL_KEY")) {
       await Future.delayed(const Duration(milliseconds: 500));
-      _safeSetState(() { _generatedNote = cleanAiText(_buildOfflineNote(topic)); _loading = false; });
+      _safeSetState(() { _generatedNote = cleanAiText(_buildOfflineNote(topic, detailed: !isShort)); _loading = false; });
       return;
     }
     try {
-      final isShort = _noteLength == 'Short Note';
       final prompt = "Act as an expert Nigerian secondary school teacher at FSTC Jalingo. Write a LESSON NOTE (not lesson plan) that students will copy into their notebooks.\n"
           "Class: $_selectedClass, Subject: $_selectedSubject, Term: $_selectedTerm, Session: $currentSession, Topic: $topic.\n"
           "IMPORTANT: Do NOT use ** or # or markdown symbols. Use plain text only. No asterisks.\n"
           "Use NERDC Nigerian curriculum, simple English that SS students can understand and copy.\n"
+          "LENGTH RULE - YOU MUST FOLLOW THIS:\n"
+          "${isShort ? 'SHORT NOTE: About 350-450 words only, 1 page, short and easy to copy. 3-4 paragraphs + short examples.' : 'DETAILED NOTE: About 900-1100 words, 2 to 3 FULL pages. MUST BE LONG AND DETAILED. Do NOT make it short. Write full explanation with many sub-headings, 5-6 examples, diagram description, importance, common mistakes, and summary. You must write at least 900 words.'}\n"
           "Structure:\n"
           "1. Title: Topic\n"
           "2. Definition - Clear definition in 2-3 sentences\n"
-          "3. Explanation - ${isShort ? 'Short, 3-4 paragraphs only, easy to copy' : 'Detailed, full explanation with sub-headings'}\n"
+          "3. Explanation - ${isShort ? 'Short, 3-4 paragraphs only, easy to copy' : 'LONG DETAILED explanation in 4-5 parts, each part with its own heading, full details'}\n"
           "4. Types / Forms / Examples - With real Nigerian daily-life examples\n"
           "5. Diagram Description - Describe what diagram students should draw (if applicable)\n"
           "6. Importance / Uses\n"
-          "7. Summary - 4-5 lines students can copy as summary\n"
+          "7. ${isShort ? 'Summary - 4-5 lines' : 'Common Mistakes + Summary - Full summary'}\n"
           "8. Classwork - 5 questions\n"
           "9. Assignment - 3 questions\n"
-          "Do NOT include Objectives, Teacher Activities, or Lesson Plan format. This is a NOTE for students to copy. Keep language simple, no big grammar.";
+          "Do NOT include Objectives, Teacher Activities, or Lesson Plan format. This is a NOTE for students to copy. Keep language simple, no big grammar. If Detailed, you MUST write at least 900 words. Do not stop early.";
       final response = await http.post(
         Uri.parse("https://openrouter.ai/api/v1/chat/completions"),
         headers: { "Content-Type": "application/json", "Authorization": "Bearer $openRouterApiKey", "HTTP-Referer": "https://fstc-jalingo.app", "X-Title": "FSTC Jalingo School App", },
@@ -529,12 +589,12 @@ CLASSWORK:
         final data = jsonDecode(response.body);
         _safeSetState(() { _generatedNote = cleanAiText(data['choices'][0]['message']['content'] ?? "No note generated."); _loading = false; });
       } else {
-        _safeSetState(() { _generatedNote = cleanAiText(_buildOfflineNote(topic)); _loading = false; });
+        _safeSetState(() { _generatedNote = cleanAiText(_buildOfflineNote(topic, detailed: !isShort)); _loading = false; });
       }
     } on TimeoutException {
-      _safeSetState(() { _generatedNote = cleanAiText(_buildOfflineNote(topic)); _loading = false; });
+      _safeSetState(() { _generatedNote = cleanAiText(_buildOfflineNote(topic, detailed: !isShort)); _loading = false; });
     } catch (e) {
-      _safeSetState(() { _generatedNote = cleanAiText(_buildOfflineNote(topic)); _loading = false; });
+      _safeSetState(() { _generatedNote = cleanAiText(_buildOfflineNote(topic, detailed: !isShort)); _loading = false; });
     }
   }
 
@@ -552,10 +612,12 @@ CLASSWORK:
         const SizedBox(height: 12),
         TextField(controller: _topicController, decoration: const InputDecoration(labelText: "Topic", border: OutlineInputBorder(), hintText: "e.g., Photosynthesis, Quadratic Equations, Parts of Speech")),
         const SizedBox(height: 12),
+        // FIXED ONLY: Note Length - short text + isExpanded so no cutting. Values unchanged, logic unchanged.
         DropdownButtonFormField<String>(
           value: _noteLength,
-          decoration: const InputDecoration(labelText: "Note Length", border: OutlineInputBorder(), prefixIcon: Icon(Icons.format_align_left)),
-          items: const [ DropdownMenuItem(value: 'Short Note', child: Text("Short Note - For students to copy quickly (1 page)")), DropdownMenuItem(value: 'Detailed Note', child: Text("Detailed Note - Full explanation (2-3 pages)")) ],
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: "Note Length", border: OutlineInputBorder(), prefixIcon: Icon(Icons.format_align_left), contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 14)),
+          items: const [ DropdownMenuItem(value: 'Short Note', child: Text("Short Note (1 page)", overflow: TextOverflow.ellipsis)), DropdownMenuItem(value: 'Detailed Note', child: Text("Detailed Note (2-3 pages)", overflow: TextOverflow.ellipsis)) ],
           onChanged: (v) => _safeSetState(() => _noteLength = v!),
         ),
         const SizedBox(height: 12),
