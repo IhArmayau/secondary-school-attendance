@@ -12,6 +12,152 @@ import '../main.dart';
 
 // Uses Admin key from main.dart - Admin sets it in Admin > AI Settings
 
+// ================= SLIDES HELPER - WITH SCHOOL LOGO =================
+List<String> splitIntoSlides(String text) {
+  final rawLines = text.split('\n');
+  List<String> slides = [];
+  String current = "";
+  for (var line in rawLines) {
+    final t = line.trim();
+    bool isHeading = RegExp(r'^(\d+\.|[A-Z][A-Z ]+:|===|#|Step \d)').hasMatch(t) && t.length < 80;
+    if (isHeading && current.trim().isNotEmpty && current.length > 150) {
+      slides.add(current.trim());
+      current = line + "\n";
+    } else {
+      current += line + "\n";
+    }
+    if (current.length > 450) {
+      slides.add(current.trim());
+      current = "";
+    }
+  }
+  if (current.trim().isNotEmpty) slides.add(current.trim());
+  if (slides.isEmpty) slides.add(text);
+  return slides;
+}
+
+String slidesToPrintableText(String title, List<String> slides) {
+  final buf = StringBuffer();
+  buf.writeln("FEDERAL SCIENCE AND TECHNICAL COLLEGE, JALINGO");
+  buf.writeln("FSTC JALINGO - SLIDES");
+  buf.writeln(title);
+  buf.writeln("Total Slides: ${slides.length}");
+  buf.writeln("========================================");
+  for (int i = 0; i < slides.length; i++) {
+    buf.writeln("\n--- SLIDE ${i + 1} / ${slides.length} ---");
+    buf.writeln(slides[i]);
+    buf.writeln("\n[ Page Break - Print Next Slide ]");
+  }
+  buf.writeln("\n© FSTC Jalingo - Habibu Armayau Isah");
+  return buf.toString();
+}
+
+Widget _schoolLogoSmall({double size = 36}) {
+  return ClipOval(
+    child: Image.asset(appLogo, width: size, height: size, fit: BoxFit.cover,
+      errorBuilder: (c, e, s) => Container(width: size, height: size, decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white), child: const Center(child: Text("FSTC", style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF0F5B2E)))))),
+  );
+}
+
+void showSlidesViewer(BuildContext context, String title, String fullText) {
+  final slides = splitIntoSlides(fullText);
+  final pageController = PageController();
+  int currentPage = 0;
+  showDialog(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => StatefulBuilder(
+      builder: (context, setDialogState) {
+        return AlertDialog(
+          insetPadding: const EdgeInsets.all(10),
+          contentPadding: EdgeInsets.zero,
+          content: SizedBox(
+            width: double.maxFinite,
+            height: MediaQuery.of(context).size.height * 0.78,
+            child: Column(
+              children: [
+                // TOP HEADER WITH LOGO - LIKE REPORT SHEET
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: const BoxDecoration(color: Color(0xFF0F5B2E), borderRadius: BorderRadius.vertical(top: Radius.circular(4))),
+                  child: Row(children: [
+                    _schoolLogoSmall(size: 42),
+                    const SizedBox(width: 10),
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text("FEDERAL SCIENCE AND TECHNICAL COLLEGE", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+                      const Text("JALINGO", style: TextStyle(color: Color(0xFFFFC107), fontWeight: FontWeight.bold, fontSize: 12, letterSpacing: 2)),
+                      Text(title, style: const TextStyle(color: Colors.white70, fontSize: 10), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ])),
+                    IconButton(icon: const Icon(Icons.close, color: Colors.white), onPressed: () => Navigator.pop(ctx)),
+                  ]),
+                ),
+                Container(padding: const EdgeInsets.symmetric(vertical: 8), color: Colors.grey[100], child: Text("Slide ${currentPage + 1} of ${slides.length} - Swipe left / right", style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+                Expanded(
+                  child: PageView.builder(
+                    controller: pageController,
+                    itemCount: slides.length,
+                    onPageChanged: (i) => setDialogState(() => currentPage = i),
+                    itemBuilder: (c, i) {
+                      return Container(
+                        margin: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFF0F5B2E), width: 2)),
+                        child: SingleChildScrollView(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              // LOGO ON EVERY SLIDE - LIKE REPORT SHEET HEADER
+                              Row(children: [
+                                _schoolLogoSmall(size: 34),
+                                const SizedBox(width: 8),
+                                const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Text("FSTC JALINGO", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F5B2E))),
+                                  Text("Federal Science & Technical College", style: TextStyle(fontSize: 9, color: Colors.grey)),
+                                ])),
+                                Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: const Color(0xFF0F5B2E), borderRadius: BorderRadius.circular(10)), child: Text("SLIDE ${i + 1}", style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold))),
+                              ]),
+                              const Divider(color: Color(0xFF0F5B2E), thickness: 1.5),
+                              const SizedBox(height: 8),
+                              SelectableText(slides[i], style: const TextStyle(fontSize: 19, height: 1.5, fontWeight: FontWeight.w500)),
+                              const SizedBox(height: 20),
+                              const Divider(),
+                              Row(children: [
+                                _schoolLogoSmall(size: 20),
+                                const SizedBox(width: 6),
+                                const Text("FSTC JALINGO  •  Excellence in Science & Technology", style: TextStyle(fontSize: 9, color: Colors.grey, fontWeight: FontWeight.bold)),
+                              ]),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Row(children: [
+                    Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.arrow_back), label: const Text("Prev"), onPressed: currentPage == 0 ? null : () { pageController.previousPage(duration: const Duration(milliseconds: 300), curve: Curves.easeInOut); })),
+                    const SizedBox(width: 8),
+                    Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.arrow_forward), label: const Text("Next"), onPressed: currentPage == slides.length - 1 ? null : () { pageController.nextPage(duration: const Duration(milliseconds: 300), curve: Curves.easeInOut); })),
+                  ]),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                  child: Row(children: [
+                    Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy All"), onPressed: () { Clipboard.setData(ClipboardData(text: fullText)); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })),
+                    const SizedBox(width: 8),
+                    Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share / Print Slides", style: TextStyle(color: Colors.white)), onPressed: () { Share.share(slidesToPrintableText(title, slides), subject: "Slides - $title"); })),
+                  ]),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
 class AiSuiteScreen extends StatefulWidget {
   const AiSuiteScreen({super.key});
   @override
@@ -143,7 +289,7 @@ School: Federal Science & Technical College, Jalingo
 Term: $_selectedTerm | Session: $currentSession
 Class: $_selectedClass | Subject: $_selectedSubject
 Topic: $topic
-Duration: 40 Minutes | Average Age: ${_selectedClass.startsWith('SS1') ? '11-12 years' : _selectedClass.startsWith('SS2') ? '12-13 years' : '13-14 years'}
+Duration: 40 Minutes
 
 1. BEHAVIOURAL OBJECTIVES:
 By the end of the lesson, learners should be able to:
@@ -216,14 +362,6 @@ NOTE: This is an OFFLINE plan. Ask Admin to add OpenRouter key in Admin > AI Set
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         _safeSetState(() { _generatedPlan = data['choices'][0]['message']['content'] ?? "No response generated."; _loading = false; });
-      } else if (response.statusCode == 401) {
-        _safeSetState(() { _generatedPlan = _buildOfflinePlan(topic); _loading = false; });
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Invalid API Key. Ask Admin to check key in Admin > AI Settings.")));
-      } else if (response.statusCode == 402) {
-        _safeSetState(() { _generatedPlan = _buildOfflinePlan(topic); _loading = false; });
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No credits. Ask Admin to use a :free model or add credits on OpenRouter.")));
       } else {
         _safeSetState(() { _generatedPlan = _buildOfflinePlan(topic); _loading = false; });
         if (!mounted) return;
@@ -256,14 +394,18 @@ NOTE: This is an OFFLINE plan. Ask Admin to add OpenRouter key in Admin > AI Set
         if (_loading) const Padding(padding: EdgeInsets.all(20), child: Center(child: Column(children: [CircularProgressIndicator(), SizedBox(height: 8), Text("Generating lesson plan...")]))),
         if (_generatedPlan.isNotEmpty && !_loading) ...[
           const SizedBox(height: 16),
-          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Text("Generated Lesson Plan", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F5B2E))), const Divider(), SelectableText(_generatedPlan, style: const TextStyle(fontSize: 13, height: 1.4)), const SizedBox(height: 12), Row(children: [ Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy"), onPressed: () { Clipboard.setData(ClipboardData(text: _generatedPlan)); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share", style: TextStyle(color: Colors.white)), onPressed: () => Share.share(_generatedPlan, subject: "Lesson Plan - ${_topicController.text}"))), ]), ])),
+          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Text("Generated Lesson Plan", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F5B2E))), const Divider(), SelectableText(_generatedPlan, style: const TextStyle(fontSize: 13, height: 1.4)), const SizedBox(height: 12),
+            SizedBox(width: double.infinity, child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.purple[700], padding: const EdgeInsets.symmetric(vertical: 13)), icon: const Icon(Icons.slideshow, color: Colors.white), label: const Text("VIEW AS SLIDES / PRINT SLIDES", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: () => showSlidesViewer(context, "LESSON PLAN - ${_topicController.text} | $_selectedClass | $_selectedSubject", _generatedPlan))),
+            const SizedBox(height: 8),
+            Row(children: [ Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy"), onPressed: () { Clipboard.setData(ClipboardData(text: _generatedPlan)); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share", style: TextStyle(color: Colors.white)), onPressed: () => Share.share(_generatedPlan, subject: "Lesson Plan - ${_topicController.text}"))), ]),
+          ])),
         ]
       ],
     );
   }
 }
 
-// ================= LESSON NOTE TAB - NEW =================
+// ================= LESSON NOTE TAB =================
 class AiLessonNoteTab extends StatefulWidget {
   const AiLessonNoteTab({super.key});
   @override
@@ -276,7 +418,7 @@ class _AiLessonNoteTabState extends State<AiLessonNoteTab> {
   String _generatedNote = "";
   String _selectedClass = 'SS1A';
   String _selectedSubject = 'English';
-  String _noteLength = 'Short Note'; // Short Note or Detailed Note
+  String _noteLength = 'Short Note';
   String _selectedTerm = '1st Term';
 
   @override
@@ -319,7 +461,7 @@ KEY POINTS:
 4. Examples of $topic in our daily life.
 
 EXAMPLES:
-- Example 1: 
+- Example 1:
 - Example 2:
 - Example 3:
 
@@ -331,7 +473,7 @@ CLASSWORK:
 2. Mention 2 examples of $topic.
 3. Explain one importance of $topic.
 
-NOTE: This is an OFFLINE note. Ask Admin to add OpenRouter key in Admin > AI Settings for full AI note with full explanation, examples and diagrams.""";
+NOTE: This is an OFFLINE note. Ask Admin to add OpenRouter key in Admin > AI Settings for full AI note.""";
   }
 
   Future<void> _generateLessonNote() async {
@@ -341,7 +483,6 @@ NOTE: This is an OFFLINE note. Ask Admin to add OpenRouter key in Admin > AI Set
     }
     _safeSetState(() { _loading = true; _generatedNote = ""; });
     final topic = _topicController.text.trim();
-
     if (openRouterApiKey.isEmpty || openRouterApiKey.contains("YOUR_REAL_KEY")) {
       await Future.delayed(const Duration(milliseconds: 500));
       _safeSetState(() { _generatedNote = _buildOfflineNote(topic); _loading = false; });
@@ -349,7 +490,6 @@ NOTE: This is an OFFLINE note. Ask Admin to add OpenRouter key in Admin > AI Set
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Offline note generated. Ask Admin to add key for full AI note.")));
       return;
     }
-
     try {
       final isShort = _noteLength == 'Short Note';
       final prompt = "Act as an expert Nigerian secondary school teacher at FSTC Jalingo. Write a LESSON NOTE (not lesson plan) that students will copy into their notebooks.\n"
@@ -366,24 +506,14 @@ NOTE: This is an OFFLINE note. Ask Admin to add OpenRouter key in Admin > AI Set
           "8. Classwork - 5 questions\n"
           "9. Assignment - 3 questions\n"
           "Do NOT include Objectives, Teacher Activities, or Lesson Plan format. This is a NOTE for students to copy. Keep language simple, no big grammar.";
-
       final response = await http.post(
         Uri.parse("https://openrouter.ai/api/v1/chat/completions"),
         headers: { "Content-Type": "application/json", "Authorization": "Bearer $openRouterApiKey", "HTTP-Referer": "https://fstc-jalingo.app", "X-Title": "FSTC Jalingo School App", },
         body: jsonEncode({ "model": openRouterModel, "messages": [ {"role": "user", "content": prompt} ] }),
       ).timeout(const Duration(seconds: 30));
-
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         _safeSetState(() { _generatedNote = data['choices'][0]['message']['content'] ?? "No note generated."; _loading = false; });
-      } else if (response.statusCode == 401) {
-        _safeSetState(() { _generatedNote = _buildOfflineNote(topic); _loading = false; });
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Invalid API Key. Ask Admin to check key in Admin > AI Settings.")));
-      } else if (response.statusCode == 402) {
-        _safeSetState(() { _generatedNote = _buildOfflineNote(topic); _loading = false; });
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No credits. Ask Admin to use a :free model or add credits.")));
       } else {
         _safeSetState(() { _generatedNote = _buildOfflineNote(topic); _loading = false; });
         if (!mounted) return;
@@ -431,7 +561,11 @@ NOTE: This is an OFFLINE note. Ask Admin to add OpenRouter key in Admin > AI Set
         if (_loading) const Padding(padding: EdgeInsets.all(20), child: Center(child: Column(children: [CircularProgressIndicator(), SizedBox(height: 8), Text("Writing lesson note...")]))),
         if (_generatedNote.isNotEmpty && !_loading) ...[
           const SizedBox(height: 16),
-          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Text("Generated Lesson Note", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F5B2E))), const Text("Students can copy this into their notebooks", style: TextStyle(fontSize: 11, color: Colors.grey)), const Divider(), SelectableText(_generatedNote, style: const TextStyle(fontSize: 13, height: 1.4)), const SizedBox(height: 12), Row(children: [ Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy"), onPressed: () { Clipboard.setData(ClipboardData(text: _generatedNote)); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share to Students", style: TextStyle(color: Colors.white)), onPressed: () => Share.share("FSTC JALINGO - LESSON NOTE\nClass: $_selectedClass | Subject: $_selectedSubject\n\n$_generatedNote", subject: "Lesson Note - ${_topicController.text}"))), ]), ])),
+          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Text("Generated Lesson Note", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F5B2E))), const Text("Students can copy this into their notebooks", style: TextStyle(fontSize: 11, color: Colors.grey)), const Divider(), SelectableText(_generatedNote, style: const TextStyle(fontSize: 13, height: 1.4)), const SizedBox(height: 12),
+            SizedBox(width: double.infinity, child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.purple[700], padding: const EdgeInsets.symmetric(vertical: 13)), icon: const Icon(Icons.slideshow, color: Colors.white), label: const Text("VIEW AS SLIDES / PRINT SLIDES", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: () => showSlidesViewer(context, "LESSON NOTE - ${_topicController.text} | $_selectedClass | $_selectedSubject", _generatedNote))),
+            const SizedBox(height: 8),
+            Row(children: [ Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy"), onPressed: () { Clipboard.setData(ClipboardData(text: _generatedNote)); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share to Students", style: TextStyle(color: Colors.white)), onPressed: () => Share.share("FSTC JALINGO - LESSON NOTE\nClass: $_selectedClass | Subject: $_selectedSubject\n\n$_generatedNote", subject: "Lesson Note - ${_topicController.text}"))), ]),
+          ])),
         ]
       ],
     );
@@ -517,7 +651,11 @@ Class: ${_selectedStudent!.studentClass} | Average: $avg | Total: $total | Posit
         if (_loading) const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator())),
         if (_diagnosticResult.isNotEmpty && !_loading) ...[
           const SizedBox(height: 16),
-          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Text("Diagnostic Report", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F5B2E))), const Divider(), SelectableText(_diagnosticResult, style: const TextStyle(fontSize: 13, height: 1.4)), const SizedBox(height: 12), Row(children: [ Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy"), onPressed: () { Clipboard.setData(ClipboardData(text: _diagnosticResult)); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share", style: TextStyle(color: Colors.white)), onPressed: () => Share.share(_diagnosticResult, subject: "Diagnostic - ${_selectedStudent?.name}"))), ]), ])),
+          Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.grey[100], borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade300)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [ const Text("Diagnostic Report", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F5B2E))), const Divider(), SelectableText(_diagnosticResult, style: const TextStyle(fontSize: 13, height: 1.4)), const SizedBox(height: 12),
+            SizedBox(width: double.infinity, child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: Colors.purple[700], padding: const EdgeInsets.symmetric(vertical: 13)), icon: const Icon(Icons.slideshow, color: Colors.white), label: const Text("VIEW AS SLIDES", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), onPressed: () => showSlidesViewer(context, "DIAGNOSTIC - ${_selectedStudent?.name}", _diagnosticResult))),
+            const SizedBox(height: 8),
+            Row(children: [ Expanded(child: OutlinedButton.icon(icon: const Icon(Icons.copy), label: const Text("Copy"), onPressed: () { Clipboard.setData(ClipboardData(text: _diagnosticResult)); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Copied!"))); })), const SizedBox(width: 8), Expanded(child: ElevatedButton.icon(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F5B2E)), icon: const Icon(Icons.share, color: Colors.white), label: const Text("Share", style: TextStyle(color: Colors.white)), onPressed: () => Share.share(_diagnosticResult, subject: "Diagnostic - ${_selectedStudent?.name}"))), ]),
+          ])),
         ]
       ],
     );
