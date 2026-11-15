@@ -70,7 +70,7 @@ class _LoginScreenState extends State<LoginScreen>{
       final local = await getLocalAdmin(u);
       if (local != null && local['password'] == p) {
         if(u.toUpperCase().contains('PRINCIPAL')){ isPrincipalLoggedIn=true; isAdminLoggedIn=false; } else { isAdminLoggedIn=true; isPrincipalLoggedIn=false; }
-        currentTeacher=null; currentAdminName=formatProfessionalName(local['name']); currentAdminUsername=u.toUpperCase();
+        currentTeacher=null; currentAdminName=formatProfessionalName(local['name'] ?? u); currentAdminUsername=u.toUpperCase();
         if(!mounted) return; setState(()=>loading=false);
         Navigator.pushReplacement(context, MaterialPageRoute(builder:(_)=>const HomeDashboard())); return;
       }
@@ -149,7 +149,6 @@ class _DashboardHomeState extends State<DashboardHome>{
     final totalStudents = (isAdminLoggedIn || isPrincipalLoggedIn) ? schoolStudents.length : schoolStudents.where((s) => (currentTeacher?.assignedClasses ?? []).contains(s.studentClass)).length;
     final totalTeachers = schoolTeachers.length;
     final todayPresent = schoolStudents.where((s){ final k="${todayKey()}_${s.studentClass}"; return (attendanceMap[k]??[]).contains(s.admissionNo); }).length;
-    // PROFESSIONAL WELCOME - Good Morning, Admin + Date
     String rawName = (isAdminLoggedIn || isPrincipalLoggedIn) ? (currentAdminName ?? (isPrincipalLoggedIn ? 'Principal' : 'Admin')) : (currentTeacher?.name ?? 'Teacher');
     String formattedWelcomeName = formatProfessionalName(rawName);
     if (!isAdminLoggedIn && !isPrincipalLoggedIn && !formattedWelcomeName.startsWith('Mr.') && !formattedWelcomeName.startsWith('Mrs.') && !formattedWelcomeName.startsWith('Miss')) {
