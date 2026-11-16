@@ -1006,26 +1006,44 @@ class _AiStudentDiagnosticTabState extends State<AiStudentDiagnosticTab> {
     final total = totalForStudent(_selectedStudent!.admissionNo);
     final avg = scores.isNotEmpty ? avgForStudent(_selectedStudent!.admissionNo).toStringAsFixed(1) : "N/A";
     final pos = scores.isNotEmpty ? positionSuffix(positionForStudent(_selectedStudent!)) : "N/A";
+    
+    // UPDATED: Restructured offline diagnostic output to strictly use concise bullet points
     String offlineDiagnostic() {
+      final standing = scores.isEmpty 
+          ? '• **Academic Standing**: No scores recorded yet. Student needs initial assessment.' 
+          : double.tryParse(avg) != null && double.parse(avg) >= 60 
+              ? '• **Academic Standing**: Performing above cohort expectations (Avg: $avg).' 
+              : double.tryParse(avg) != null && double.parse(avg) >= 40 
+                  ? '• **Academic Standing**: Performing averagely within cohort expectations (Avg: $avg).' 
+                  : '• **Academic Standing**: Performing below cohort expectations (Avg: $avg). Needs urgent support.';
+      
       return """STUDENT DIAGNOSTIC PROFILE
 Student: ${_selectedStudent!.name} (${_selectedStudent!.admissionNo})
 Class: ${_selectedStudent!.studentClass} | Average: $avg | Total: $total | Position: $pos
 
-1. Assessment: ${scores.isEmpty ? 'No scores recorded yet. Student needs assessment.' : double.tryParse(avg) != null && double.parse(avg) >= 60 ? 'Performing above average. Keep it up.' : double.tryParse(avg) != null && double.parse(avg) >= 40 ? 'Performing averagely. Needs support to improve.' : 'Performing below average. Needs urgent remedial attention.'}
-2. Strengths: Consistent attendance and engagement where scores exist.
-3. Recommendations: Provide extra practice in weaker subjects, encourage peer study groups, and give weekly oral quiz.""";
+$standing
+• **Core Strengths**: Consistent baseline engagement and participation during instructional sessions.
+• **Observed Gaps**: Needs targeted concept reinforcement in weaker modular subject components.
+• **Actionable Remedial Recommendation**: Assign peer study collaboration and provide weekly practice quizzes.""";
     }
+
     if (openRouterApiKey.isEmpty || openRouterApiKey.contains("YOUR_REAL_KEY")) {
       await Future.delayed(const Duration(milliseconds: 400));
       _safeSetState(() { _diagnosticResult = cleanAiText(offlineDiagnostic()); _loading = false; });
       return;
     }
     try {
-      final prompt = "Analyze student academic performance for FSTC Jalingo:\n"
+      // UPDATED: Prompt modified to strictly require concise bullet points only
+      final prompt = "Analyze student academic performance for FSTC Jalingo concisely using strict bullet points only:\n"
           "Name: ${_selectedStudent!.name}\nClass: ${_selectedStudent!.studentClass}\n"
           "Total Score: $total | Average: $avg | Position: $pos\n\n"
-          "IMPORTANT: Do NOT use ** or # or markdown. Plain text only.\n"
-          "Provide: 1. Academic Standing Assessment 2. Key Strengths 3. Learning Gaps & Remedial Recommendations for the teacher.";
+          "IMPORTANT: Do NOT use ** or # or markdown. Plain text bullet points only.\n"
+          "Provide only key bullet points covering:\n"
+          "• Academic Standing\n"
+          "• Core Strengths\n"
+          "• Observed Gaps\n"
+          "• Actionable Remedial Recommendation";
+
       final response = await http.post(
         Uri.parse("https://openrouter.ai/api/v1/chat/completions"),
         headers: { "Content-Type": "application/json", "Authorization": "Bearer $openRouterApiKey", "HTTP-Referer": "https://fstc-jalingo.app", "X-Title": "FSTC Jalingo School App", },
