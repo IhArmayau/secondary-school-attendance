@@ -1,17 +1,35 @@
+# FSTC Jalingo - School Management App
 
+Complete school management app for Federal Science & Technical College, Jalingo.
 
-A new Flutter project.
+> ⚠️ DEMO DATA - The students shown are for testing only.
 
-## Getting Started
+### What it does
+- Admin dashboard: Students, Teachers, Present Today
+- Student management: Add, Search, Filter by class SS1A - SS3
+- Attendance tracking with QR scan
+- ID Cards: Auto-generate printable ID cards with QR code, Save as PDF
+- AI Suite: AI Lesson Plan Generator, Lesson Note, Student Diagnostic
+- Results tracking
 
-This project is a starting point for a Flutter application.
+### Screenshots
 
-A few resources to get you started if this is your first Flutter project:
+**Admin Dashboard**
+![Dashboard](screenshot_dashboard.jpg)
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+**ID Card with QR Code**
+![ID Card](screenshot_idcard.jpg)
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+**AI Lesson Plan Generator**
+![AI Lesson Plan](screenshot_ai.jpg)
+
+### Tech Stack
+- Frontend: Flutter, Dart
+- Platform: Android, iOS, Web
+- Features: QR Code, PDF Export, AI Generation
+
+### How to run
+flutter pub get
+flutter run
+
+Built by Habibu Armayau Isah
